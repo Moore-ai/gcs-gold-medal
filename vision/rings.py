@@ -3,11 +3,9 @@ from collections import Counter, deque
 from math import dist
 import time
 
-import cv2
-
 from . import config as cfg
 from .detection import ColorVote, Point, Target, circles
-from .hardware import FAILED, Link, frames, resolution
+from .hardware import FAILED, FrameSource, Sender, frames, resolution
 
 
 class CoarseTracker:
@@ -91,7 +89,7 @@ class CoarseTracker:
         return self.average(code).payload()
 
 
-def july_align(link: Link, cap: cv2.VideoCapture, *, stack: bool, fine: bool) -> None:
+def july_align(link: Sender, cap: FrameSource, *, stack: bool, fine: bool, preview=None) -> None:
     """定位色环或码垛并发送结果。粗定标超时采用已有样本，精定标超时发送失败码。
 
     Args:
@@ -114,13 +112,21 @@ def july_align(link: Link, cap: cv2.VideoCapture, *, stack: bool, fine: bool) ->
     for index, frame in enumerate(frames(cap), 1):
         targets = circles(frame, radius, cfg.JULY_RING, window=window,
                           hough=cfg.RING_HOUGH, scale=cfg.RING_SCALE, require_color=True)
+        result = target = None
         for target in targets:
             result = vote.update(target) if fine else tracker.update(target, index)
-            if result:
-                link.send(result.payload())
-                return
-            if not fine:
+            if result or not fine:
                 break
+        if preview:
+            cx, cy, dx, up, down = window
+            progress = (f"stable {vote.count}/{required}  votes {dict(vote.colors)}" if fine else
+                        f"stable {tracker.stable}/{tracker.required}  hits {dict(tracker.counts)}")
+            preview(frame, f"{progress}  {deadline-time.monotonic():.1f}s",
+                    roi=(cx-dx, cy-up, dx*2, up+down), target=target, radius=radius,
+                    confirmed=result if fine else tracker.confirmed)
+        if result:
+            link.send(result.payload())
+            return
         if time.monotonic() >= deadline:
             link.send(FAILED if fine else tracker.fallback())
             return

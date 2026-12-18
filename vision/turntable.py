@@ -4,10 +4,10 @@ import cv2
 
 from . import config as cfg
 from .detection import ColorVote, ROI, Stability, circles, crop, masks
-from .hardware import READY, Link, camera, frames
+from .hardware import READY, FrameSource, Link, Sender, camera, frames
 
 
-def observe(link: Link, cap: cv2.VideoCapture, *, first: bool) -> str | None:
+def observe(link: Sender, cap: FrameSource, *, first: bool, preview=None) -> str | None:
     """等待物块位置和颜色稳定，识别首块时同时发送坐标及颜色。
 
     Args:
@@ -23,16 +23,18 @@ def observe(link: Link, cap: cv2.VideoCapture, *, first: bool) -> str | None:
                      cfg.TURN_COLORS, cfg.TURN_CONFIDENCE)
     for frame in frames(cap):
         target = next(circles(frame, cfg.TURN_RADIUS, cfg.TURN, roi=roi), None)
-        if target:
-            result = vote.update(target)
-            if result:
-                if first:
-                    link.send(result.payload())
-                return result.color
+        result = vote.update(target) if target else None
+        if preview:
+            preview(frame, f"stable {vote.count}/{vote.frames}  votes {dict(vote.colors)}",
+                    roi=roi, target=target, radius=cfg.TURN_RADIUS)
+        if result:
+            if first:
+                link.send(result.payload())
+            return result.color
     return None
 
 
-def scan_color(cap: cv2.VideoCapture, roi: ROI) -> str:
+def scan_color(cap: FrameSource, roi: ROI, preview=None) -> str:
     """持续尝试读取一帧图像，比较指定区域内三色的像素数。
 
     Args:
@@ -45,14 +47,23 @@ def scan_color(cap: cv2.VideoCapture, roi: ROI) -> str:
     while True:
         ok, frame = cap.read()
         if ok:
-            colors = masks(crop(frame, roi), cfg.SCAN, cfg.SCAN_MORPH)
-            red, green, blue = (cv2.countNonZero(colors[k]) for k in "123")
-            if red > max(green, blue):
-                return "1"
-            if green > max(red, blue):
-                return "2"
-            return "3"
+            color, counts = region_color(frame, roi)
+            if preview:
+                preview(frame, f"RGB {counts}  color {color}", roi=roi)
+            return color
+        if preview:
+            raise OSError("无法读取转盘画面")
         time.sleep(cfg.POLL_INTERVAL)
+
+
+def region_color(frame, roi: ROI):
+    colors = masks(crop(frame, roi), cfg.SCAN, cfg.SCAN_MORPH)
+    red, green, blue = counts = tuple(cv2.countNonZero(colors[k]) for k in "123")
+    if red > max(green, blue):
+        return "1", counts
+    if green > max(red, blue):
+        return "2", counts
+    return "3", counts
 
 
 def positions(first: str, left: str, right: str, order: str) -> str | None:
@@ -77,7 +88,7 @@ def positions(first: str, left: str, right: str, order: str) -> str | None:
     return "".join(str(layout.index(code)+1) for layout, code in zip(layouts, order))
 
 
-def plan(link: Link, cap: cv2.VideoCapture, first: str, order: str) -> str | None:
+def plan(link: Sender, cap: FrameSource, first: str, order: str, *, preview=None) -> str | None:
     """等待转盘换色，扫描两侧物块并向下位机发送抓取方案。
 
     Args:
@@ -90,7 +101,7 @@ def plan(link: Link, cap: cv2.VideoCapture, first: str, order: str) -> str | Non
         三次抓取的位置编码，观察中断或扫描重试耗尽时返回 None。
     """
     while True:
-        color = observe(link, cap, first=False)
+        color = observe(link, cap, first=False, preview=preview)
         if color is None:
             return None
         if color != first:
@@ -99,9 +110,9 @@ def plan(link: Link, cap: cv2.VideoCapture, first: str, order: str) -> str | Non
     for attempt in range(cfg.SCAN_ATTEMPTS):
         if attempt:
             time.sleep(cfg.SCAN_RETRY)
-        left = scan_color(cap, cfg.LEFT_ROI)
+        left = scan_color(cap, cfg.LEFT_ROI, preview)
         time.sleep(cfg.SCAN_DELAY)
-        right = scan_color(cap, cfg.RIGHT_ROI)
+        right = scan_color(cap, cfg.RIGHT_ROI, preview)
         result = positions(first, left, right, order)
         if result:
             link.send(result + "456789")
@@ -121,11 +132,19 @@ def confirm(link: Link, position: str, color: str) -> None:
     Raises:
         OSError: 无法打开上摄像头。
     """
+    with camera() as cap:
+        confirm_frames(link, cap, position, color)
+
+
+def confirm_frames(link: Sender, cap: FrameSource, position: str, color: str, preview=None) -> None:
     roi = cfg.GRIP_ROIS[cfg.GRIP_INDEX[int(position)-1]]
     stable = Stability(*cfg.GRIP_STABLE, reset=1)
-    with camera() as cap:
-        for frame in frames(cap):
-            target = next(circles(frame, cfg.TURN_RADIUS, cfg.PICK, roi=roi), None)
-            if target and target.color == color and stable.update(target.center):
-                link.send(READY)
-                return
+    for frame in frames(cap):
+        target = next(circles(frame, cfg.TURN_RADIUS, cfg.PICK, roi=roi), None)
+        ready = target and target.color == color and stable.update(target.center)
+        if preview:
+            preview(frame, f"position {position}  want {color}  stable {stable.count}/{stable.frames}",
+                    roi=roi, target=target, radius=cfg.TURN_RADIUS)
+        if ready:
+            link.send(READY)
+            return

@@ -1,11 +1,15 @@
 """任务码读取。初赛版优先使用 ZBar。"""
+from collections.abc import Callable
+
 import cv2
 
 from . import config as cfg
-from .hardware import Link, camera, frames
+from .hardware import FrameSource, Link, Sender, camera, frames
+
+Decoder = Callable[[cv2.typing.MatLike], str]
 
 
-def decoder():
+def decoder() -> Decoder:
     """优先加载 ZBar，无法导入时使用 OpenCV。
 
     Returns:
@@ -16,7 +20,7 @@ def decoder():
     except ImportError:
         print("无法加载 ZBar，改用 OpenCV 扫码")
     else:
-        def read_zbar(frame) -> str:
+        def read_zbar(frame: cv2.typing.MatLike) -> str:
             """从 ZBar 识别结果中选取任务码。
 
             Args:
@@ -37,7 +41,7 @@ def decoder():
 
     detector = cv2.QRCodeDetector()
 
-    def read_opencv(frame) -> str:
+    def read_opencv(frame: cv2.typing.MatLike) -> str:
         """使用 OpenCV 解码二维码。
 
         Args:
@@ -60,16 +64,21 @@ def scan(link: Link) -> str | None:
     Returns:
         确认的七字符 ASCII 任务码，读帧提前结束时返回 None。
     """
-    read = decoder()
+    with camera(qr=True) as cap:
+        return scan_frames(link, cap, decoder())
+
+
+def scan_frames(link: Sender, cap: FrameSource, read: Decoder, preview=None) -> str | None:
     last = ""
     matches = 0
-    with camera(qr=True) as cap:
-        for frame in frames(cap):
-            data = read(frame)
-            if len(data) == 7 and data.isascii():
-                matches = matches + 1 if data == last else 1
-                last = data
-                if matches >= cfg.QR_MATCHES:
-                    link.send(data + "0")
-                    return data
+    for frame in frames(cap):
+        data = read(frame)
+        if len(data) == 7 and data.isascii():
+            matches = matches + 1 if data == last else 1
+            last = data
+        if preview:
+            preview(frame, f"QR {data or '-'}   last {last or '-'}   {matches}/{cfg.QR_MATCHES}")
+        if matches >= cfg.QR_MATCHES and last:
+            link.send(last + "0")
+            return last
     return None

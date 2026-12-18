@@ -1,4 +1,5 @@
 """串口通信与摄像头资源管理。"""
+from typing import Protocol
 import os
 import sys
 import time
@@ -27,6 +28,24 @@ def packet(data: str) -> bytes:
         UnicodeEncodeError: 前九个字符中含有非 ASCII 字符。
     """
     return b"\xff" + data[:9].encode("ascii").ljust(9, b"\0") + b"\xfe"
+
+
+class Sender(Protocol):
+    """识别结果的接收端，可使用串口或调试窗口。"""
+
+    def send(self, data: str) -> None: ...
+
+
+class FrameSource(Protocol):
+    """识别算法所需的图像采集接口。"""
+
+    def read(self) -> tuple[bool, cv2.typing.MatLike]:
+        """返回读取是否成功以及采集到的图像。"""
+        ...
+
+    def set(self, prop_id: int, value: float, /) -> bool:
+        """请求设置采集属性，返回设备是否接受。"""
+        ...
 
 
 class Link:
@@ -101,7 +120,7 @@ def camera(size=cfg.SD, *, qr=False) -> Iterator[cv2.VideoCapture]:
         cap.release()
 
 
-def resolution(cap: cv2.VideoCapture, size: tuple[int, int]) -> None:
+def resolution(cap: FrameSource, size: tuple[int, int]) -> None:
     """请求摄像头切换采集分辨率。
 
     Args:
@@ -112,7 +131,7 @@ def resolution(cap: cv2.VideoCapture, size: tuple[int, int]) -> None:
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, size[1])
 
 
-def frames(cap: cv2.VideoCapture) -> Iterator[cv2.typing.MatLike]:
+def frames(cap: FrameSource) -> Iterator[cv2.typing.MatLike]:
     """连续读取图像，首次读取失败时结束迭代。
 
     Args:
