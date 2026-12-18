@@ -1,0 +1,131 @@
+"""初赛版转盘换色、抓取顺序和到位确认。"""
+import time
+import cv2
+
+from . import config as cfg
+from .detection import ColorVote, ROI, Stability, circles, crop, masks
+from .hardware import READY, Link, camera, frames
+
+
+def observe(link: Link, cap: cv2.VideoCapture, *, first: bool) -> str | None:
+    """等待物块位置和颜色稳定，识别首块时同时发送坐标及颜色。
+
+    Args:
+        link: 用于上报首个物块的串口连接。
+        cap: 已打开的上摄像头。
+        first: 为 True 时检测首块，否则检测下一块。
+
+    Returns:
+        确认的颜色码，读帧提前结束时返回 None。
+    """
+    roi = cfg.TURN_ROI if first else cfg.NEXT_ROI
+    vote = ColorVote(cfg.TURN_MOVE, cfg.TURN_FRAMES[0 if first else 1],
+                     cfg.TURN_COLORS, cfg.TURN_CONFIDENCE)
+    for frame in frames(cap):
+        target = next(circles(frame, cfg.TURN_RADIUS, cfg.TURN, roi=roi), None)
+        if target:
+            result = vote.update(target)
+            if result:
+                if first:
+                    link.send(result.payload())
+                return result.color
+    return None
+
+
+def scan_color(cap: cv2.VideoCapture, roi: ROI) -> str:
+    """持续尝试读取一帧图像，比较指定区域内三色的像素数。
+
+    Args:
+        cap: 已打开的上摄像头。
+        roi: 扫描区域的左上角坐标及宽高（像素）。
+
+    Returns:
+        红或绿严格占优时返回对应颜色码，其余情况返回蓝色码 3。
+    """
+    while True:
+        ok, frame = cap.read()
+        if ok:
+            colors = masks(crop(frame, roi), cfg.SCAN, cfg.SCAN_MORPH)
+            red, green, blue = (cv2.countNonZero(colors[k]) for k in "123")
+            if red > max(green, blue):
+                return "1"
+            if green > max(red, blue):
+                return "2"
+            return "3"
+        time.sleep(cfg.POLL_INTERVAL)
+
+
+def positions(first: str, left: str, right: str, order: str) -> str | None:
+    """根据首块颜色和左右区域颜色推断转向，计算每次抓取的位置。
+
+    Args:
+        first: 首个物块的颜色码。
+        left: 左侧扫描区域的颜色码。
+        right: 右侧扫描区域的颜色码。
+        order: 本圈三个目标的颜色顺序，应为 123 的排列。
+
+    Returns:
+        按抓取顺序排列的三位位置编码，无法确定布局或顺序无效时返回 None。
+    """
+    remaining = set("123") - {left, right}
+    if len(remaining) != 1 or set(order) != set("123"):
+        return None
+    bottom = remaining.pop()
+    layouts = [bottom+right+left, right+left+bottom, left+bottom+right]
+    if left != first:
+        layouts[1], layouts[2] = layouts[2], layouts[1]
+    return "".join(str(layout.index(code)+1) for layout, code in zip(layouts, order))
+
+
+def plan(link: Link, cap: cv2.VideoCapture, first: str, order: str) -> str | None:
+    """等待转盘换色，扫描两侧物块并向下位机发送抓取方案。
+
+    Args:
+        link: 发送位置编码及固定后缀的串口连接。
+        cap: 已打开的上摄像头。
+        first: 本圈首个物块的颜色码。
+        order: 任务码中本圈的三位颜色顺序。
+
+    Returns:
+        三次抓取的位置编码，观察中断或扫描重试耗尽时返回 None。
+    """
+    while True:
+        color = observe(link, cap, first=False)
+        if color is None:
+            return None
+        if color != first:
+            break
+        time.sleep(cfg.TURN_RETRY)
+    for attempt in range(cfg.SCAN_ATTEMPTS):
+        if attempt:
+            time.sleep(cfg.SCAN_RETRY)
+        left = scan_color(cap, cfg.LEFT_ROI)
+        time.sleep(cfg.SCAN_DELAY)
+        right = scan_color(cap, cfg.RIGHT_ROI)
+        result = positions(first, left, right, order)
+        if result:
+            link.send(result + "456789")
+            return result
+    print("无法确定三色顺序")
+    return None
+
+
+def confirm(link: Link, position: str, color: str) -> None:
+    """复核指定位置的物块，颜色匹配且位置稳定后发送就绪帧。
+
+    Args:
+        link: 用于发送就绪帧的串口连接。
+        position: 抓取方案中的位置码，取字符串 1、2 或 3。
+        color: 本次抓取期望的颜色码。
+
+    Raises:
+        OSError: 无法打开上摄像头。
+    """
+    roi = cfg.GRIP_ROIS[cfg.GRIP_INDEX[int(position)-1]]
+    stable = Stability(*cfg.GRIP_STABLE, reset=1)
+    with camera() as cap:
+        for frame in frames(cap):
+            target = next(circles(frame, cfg.TURN_RADIUS, cfg.PICK, roi=roi), None)
+            if target and target.color == color and stable.update(target.center):
+                link.send(READY)
+                return

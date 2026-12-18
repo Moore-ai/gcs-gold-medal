@@ -1,0 +1,129 @@
+"""串口通信与摄像头资源管理。"""
+import os
+import sys
+import time
+from contextlib import contextmanager
+from collections.abc import Iterator
+
+import cv2
+import serial
+
+from . import config as cfg
+
+READY = "987654321"
+FAILED = "000000004"
+
+
+def packet(data: str) -> bytes:
+    """将载荷封装成固定长度的串口帧。
+
+    Args:
+        data: ASCII 载荷，仅取前九个字符。
+
+    Returns:
+        以 0xFF 开头、0xFE 结尾的 11 字节帧，载荷不足九字节时在右侧补零。
+
+    Raises:
+        UnicodeEncodeError: 前九个字符中含有非 ASCII 字符。
+    """
+    return b"\xff" + data[:9].encode("ascii").ljust(9, b"\0") + b"\xfe"
+
+
+class Link:
+    """管理与下位机的串口连接。
+
+    Attributes:
+        port: 按配置打开的串口实例。
+    """
+
+    def __init__(self):
+        """按配置的设备路径、波特率和超时时间打开串口。
+
+        Raises:
+            serial.SerialException: 无法打开或配置串口。
+        """
+        self.port = serial.Serial(
+            cfg.PORT, cfg.BAUD, bytesize=cfg.DATA_BITS, stopbits=cfg.STOP_BITS,
+            parity=cfg.PARITY, timeout=cfg.SERIAL_TIMEOUT,
+        )
+
+    def send(self, data: str) -> None:
+        """封装并发送一帧数据，同时打印发送内容。
+
+        Args:
+            data: 待发送的 ASCII 载荷。
+        """
+        message = packet(data)
+        self.port.write(message)
+        print("发送", message)
+
+    def read(self) -> str:
+        """读取一行串口数据。
+
+        Returns:
+            去除首尾空白的文本，超时且未收到数据时返回空字符串。
+
+        Raises:
+            UnicodeDecodeError: 接收内容无法按 UTF-8 解码。
+        """
+        return self.port.readline().decode("utf-8").strip()
+
+    def restart(self) -> None:
+        """关闭串口，等待配置的延时后用原启动参数替换当前进程。"""
+        self.port.close()
+        time.sleep(cfg.RESTART_DELAY)
+        os.execl(sys.executable, sys.executable, *sys.argv)
+
+
+@contextmanager
+def camera(size=cfg.SD, *, qr=False) -> Iterator[cv2.VideoCapture]:
+    """打开 V4L2 摄像头，在退出上下文时释放设备。
+
+    Args:
+        size: 上摄像头的采集宽、高（像素）。
+        qr: 为 True 时选择扫码摄像头并保留设备默认分辨率。
+
+    Yields:
+        已打开的摄像头句柄，仅在上下文内有效。
+
+    Raises:
+        OSError: 无法打开指定设备。
+    """
+    path = cfg.QR_CAMERA if qr else cfg.CAMERA
+    cap = cv2.VideoCapture(path, cv2.CAP_V4L2)
+    try:
+        if not cap.isOpened():
+            raise OSError(f"无法打开摄像头 {path}")
+        if not qr:
+            resolution(cap, size)
+        yield cap
+    finally:
+        cap.release()
+
+
+def resolution(cap: cv2.VideoCapture, size: tuple[int, int]) -> None:
+    """请求摄像头切换采集分辨率。
+
+    Args:
+        cap: 已打开的摄像头。
+        size: 目标宽、高（像素），实际分辨率取决于设备支持情况。
+    """
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, size[0])
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, size[1])
+
+
+def frames(cap: cv2.VideoCapture) -> Iterator[cv2.typing.MatLike]:
+    """连续读取图像，首次读取失败时结束迭代。
+
+    Args:
+        cap: 由调用方管理的摄像头句柄。
+
+    Yields:
+        摄像头成功读取的下一帧图像。
+    """
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            print("无法读取摄像头帧")
+            return
+        yield frame
