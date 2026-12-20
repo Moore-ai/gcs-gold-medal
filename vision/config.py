@@ -17,10 +17,10 @@ SERIAL_TIMEOUT = 0.1  # 单次串口读取超时（秒）
 POLL_INTERVAL = 0.01  # 空闲轮询间隔（秒）
 IDLE_WARNING = 300  # 初赛版无指令报警间隔（秒）
 RESTART_DELAY = 20  # 收到重启指令后等待时间（秒）
-QR_CAMERA = "/dev/video_xia0"  # 二维码摄像头
-CAMERA = "/dev/video_shang0"  # 物块、色环及码垛摄像头
+QR_CAMERA = "/dev/v4l/by-id/usb-HJ_USB_2.0_Camera_HJ_USB_2.0_Camera_SN0001-video-index0"  # 二维码摄像头
+CAMERA = "/dev/v4l/by-id/usb-Generic_USB_Camera_0001-video-index0"  # 物块、色环及码垛摄像头
 # 输入图像顺时针旋转角度，可选 0、90、180、270。ROI 和坐标以旋转后的画面为准。
-QR_CAMERA_ROTATION = 0  # 扫码摄像头
+QR_CAMERA_ROTATION = 180  # 扫码摄像头
 CAMERA_ROTATION = 0  # 物块、色环及码垛摄像头
 SD = (640, 480)  # 常规采集宽、高
 HD = (1920, 1080)  # 高清采集宽、高
