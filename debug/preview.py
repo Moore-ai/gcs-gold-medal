@@ -8,7 +8,7 @@ from cv2.typing import MatLike
 
 from vision import config as cfg
 from vision.detection import ROI, Target
-from vision.hardware import FrameSource, camera
+from vision.hardware import FrameSource, OrientedSource, camera
 
 
 class StopPreview(Exception):
@@ -151,7 +151,7 @@ def source(image: str | None, qr: bool) -> Iterator[FrameSource]:
 
     Args:
         image: 本地图片路径，未指定时使用摄像头。
-        qr: 使用摄像头时是否选择扫码摄像头。
+        qr: 是否使用扫码摄像头及其旋转配置。
 
     Yields:
         提供图像的摄像头或静态图片。
@@ -160,7 +160,7 @@ def source(image: str | None, qr: bool) -> Iterator[FrameSource]:
         OSError: 无法读取图片或打开摄像头。
     """
     if image:
-        yield Still(image)
+        yield OrientedSource(Still(image), qr=qr)
     else:
         with camera(cfg.SD, qr=qr) as cap:
             yield cap
@@ -185,7 +185,7 @@ def run(
         SystemExit: 命令行参数解析结束，或图像来源不可用。
     """
     parser = argparse.ArgumentParser(description=title)
-    parser.add_argument("--image", help="循环使用本地图片，保留原始分辨率")
+    parser.add_argument("--image", help="循环使用本地图片，按对应摄像头配置旋转")
     if options:
         options(parser)
     args = parser.parse_args()

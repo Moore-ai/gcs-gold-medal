@@ -48,6 +48,35 @@ class FrameSource(Protocol):
         ...
 
 
+class OrientedSource:
+    """按相机安装方向校正输入图像，采集属性仍由原设备处理。"""
+
+    def __init__(self, source: FrameSource, *, qr: bool):
+        self._source = source
+        angle = cfg.QR_CAMERA_ROTATION if qr else cfg.CAMERA_ROTATION
+        codes = {
+            0: None,
+            90: cv2.ROTATE_90_CLOCKWISE,
+            180: cv2.ROTATE_180,
+            270: cv2.ROTATE_90_COUNTERCLOCKWISE,
+        }
+        if angle not in codes:
+            name = "QR_CAMERA_ROTATION" if qr else "CAMERA_ROTATION"
+            raise ValueError(f"{name} 必须为 0、90、180 或 270，当前为 {angle}")
+        self._code = codes[angle]
+
+    def read(self) -> tuple[bool, cv2.typing.MatLike]:
+        """只旋转成功读取的帧，保留全部像素。"""
+        ok, frame = self._source.read()
+        if ok and self._code is not None:
+            frame = cv2.rotate(frame, self._code)
+        return ok, frame
+
+    def set(self, prop_id: int, value: float, /) -> bool:
+        """将分辨率等采集设置转发到图像来源。"""
+        return self._source.set(prop_id, value)
+
+
 class Link:
     """管理与下位机的串口连接。
 
@@ -95,7 +124,7 @@ class Link:
 
 
 @contextmanager
-def camera(size=cfg.SD, *, qr=False) -> Iterator[cv2.VideoCapture]:
+def camera(size=cfg.SD, *, qr=False) -> Iterator[FrameSource]:
     """打开 V4L2 摄像头，在退出上下文时释放设备。
 
     Args:
@@ -103,7 +132,7 @@ def camera(size=cfg.SD, *, qr=False) -> Iterator[cv2.VideoCapture]:
         qr: 为 True 时选择扫码摄像头并保留设备默认分辨率。
 
     Yields:
-        已打开的摄像头句柄，仅在上下文内有效。
+        按配置校正方向的图像来源，仅在上下文内有效。
 
     Raises:
         OSError: 无法打开指定设备。
@@ -115,7 +144,7 @@ def camera(size=cfg.SD, *, qr=False) -> Iterator[cv2.VideoCapture]:
             raise OSError(f"无法打开摄像头 {path}")
         if not qr:
             resolution(cap, size)
-        yield cap
+        yield OrientedSource(cap, qr=qr)
     finally:
         cap.release()
 

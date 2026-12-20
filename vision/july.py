@@ -2,11 +2,9 @@
 from contextlib import ExitStack
 import time
 
-import cv2
-
 from . import boundary, turntable
 from . import config as cfg
-from .hardware import READY, Link, camera, resolution
+from .hardware import READY, FrameSource, Link, camera, resolution
 from .qr import scan
 from .rings import july_align
 
@@ -34,9 +32,9 @@ class Controller:
         self.first: dict[int, str] = {}
         self.plans: dict[int, str] = {}
         self.resources = ExitStack()
-        self.cap: cv2.VideoCapture | None = None
+        self.cap: FrameSource | None = None
 
-    def upper(self) -> cv2.VideoCapture:
+    def upper(self) -> FrameSource:
         """按需打开上摄像头并缓存句柄。
 
         Returns:

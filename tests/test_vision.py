@@ -5,9 +5,10 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
+from debug.preview import source
 from vision import boundary, config as cfg, july, qr, turntable
 from vision.detection import ColorVote, Stability, Target, circles
-from vision.hardware import Link, packet
+from vision.hardware import Link, camera, packet, resolution
 from vision.rings import CoarseTracker
 
 
@@ -64,6 +65,49 @@ class DetectionTests(unittest.TestCase):
         frame = np.zeros((480, 640, 3), np.uint8)
         cv2.line(frame, (90, 180), (550, 180), (255, 255, 255), 3)
         self.assertEqual(boundary.angle(frame), 0.0)
+
+
+class CameraTests(unittest.TestCase):
+    """检查主程序与调试工具的图像方向。"""
+
+    @patch("vision.hardware.cv2.VideoCapture")
+    def test_camera_rotation(self, capture):
+        """验证两路相机互不影响，切换分辨率后仍按配置旋转。"""
+        frame = np.arange(18, dtype=np.uint8).reshape(2, 3, 3)
+        device = capture.return_value
+        device.read.return_value = True, frame
+        with patch.multiple(cfg, CAMERA_ROTATION=90, QR_CAMERA_ROTATION=270):
+            with camera() as cap:
+                resolution(cap, cfg.HD)
+                device.set.assert_any_call(cv2.CAP_PROP_FRAME_WIDTH, cfg.HD[0])
+                device.set.assert_any_call(cv2.CAP_PROP_FRAME_HEIGHT, cfg.HD[1])
+                np.testing.assert_array_equal(cap.read()[1], np.rot90(frame, -1))
+            with camera(qr=True) as cap:
+                np.testing.assert_array_equal(cap.read()[1], np.rot90(frame, 1))
+
+    @patch("debug.preview.cv2.imread")
+    def test_debug_image_rotation(self, imread):
+        """验证调试图片按任务选择角度，重复读取不会累积旋转。"""
+        frame = scene()
+        imread.return_value = frame
+        with patch.multiple(cfg, CAMERA_ROTATION=180, QR_CAMERA_ROTATION=0):
+            with source("material.png", qr=False) as cap:
+                for _ in range(2):
+                    np.testing.assert_array_equal(cap.read()[1], np.rot90(frame, 2))
+            with source("qr.png", qr=True) as cap:
+                self.assertIs(cap.read()[1], frame)
+
+    @patch("vision.hardware.cv2.VideoCapture")
+    def test_camera_errors(self, capture):
+        """验证读帧失败时跳过旋转，配置无效时释放设备。"""
+        capture.return_value.read.return_value = False, None
+        with patch.object(cfg, "CAMERA_ROTATION", 90), camera() as cap:
+            self.assertEqual(cap.read(), (False, None))
+        with patch.object(cfg, "CAMERA_ROTATION", 45):
+            with self.assertRaisesRegex(ValueError, "CAMERA_ROTATION"):
+                with camera():
+                    self.fail("无效角度不应进入采集流程")
+        self.assertEqual(capture.return_value.release.call_count, 2)
 
 
 class ProtocolTests(unittest.TestCase):
