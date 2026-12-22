@@ -18,7 +18,7 @@ class Target(NamedTuple):
 
     Attributes:
         center: 以图像左上角为原点的圆心坐标 (x, y)，单位为像素。
-        color: 颜色码，1、2、3 代表红、绿、蓝，粗定位的无彩色同心环用 0。
+        color: 颜色码，1、2、3 代表红、绿、蓝，无彩色同心环用 0。
     """
 
     center: Point

@@ -12,18 +12,21 @@ from .detection import ColorVote, Point, Target, circle_candidates, circles, mas
 from .hardware import FAILED, FrameSource, Sender, frames, resolution
 
 
-def coarse_rings(frame) -> Iterator[Target]:
+def detect_rings(frame, radius: Point, window: tuple[int, int, int, int, int]) -> Iterator[Target]:
     """逐个检测窗口中的彩色环和无彩色同心环。
 
     Args:
-        frame: 上摄像头的标清 BGR 图像。
+        frame: 上摄像头的 BGR 图像。
+        radius: 当前分辨率下的霍夫半径上下限，单位为像素。
+        window: 圆心筛选窗口，依次为中心横纵坐标、半宽、上距和下距。
 
     Yields:
         各环的圆心和颜色码，未检出颜色的同心环使用 0。
     """
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    outer = cfg.JULY_COARSE[1]
-    for x, y, _ in circle_candidates(gray, cfg.JULY_COARSE, cfg.RING_HOUGH, cfg.JULY_WINDOW):
+    outer = radius[1]
+    hough = cfg.RING_HOUGH._replace(distance=max(cfg.RING_HOUGH.distance, radius[0]))
+    for x, y, _ in circle_candidates(gray, radius, hough, window):
         # 每隔 1 度沿半径取样，跳过中心数字，预留圆心偏差和亮度比较所需的边界。
         polar = cv2.warpPolar(frame, (outer + 6, 360), (x, y), outer + 6,
                               cv2.INTER_LINEAR | cv2.WARP_FILL_OUTLIERS)
@@ -33,18 +36,30 @@ def coarse_rings(frame) -> Iterator[Target]:
         coverage = {code: np.mean(np.count_nonzero(mask, axis=1) >= 2)
                     for code, mask in colors.items()}
         color = max(coverage, key=coverage.__getitem__)
-        if coverage[color] >= cfg.COARSE_COLOR_COVERAGE:
+        if coverage[color] >= cfg.RING_COLOR_COVERAGE:
             yield Target((x, y), color)
             continue
         # 相邻十条射线取均值，抑制暗部噪点，同时保留径向细线。
         values = cv2.cvtColor(band, cv2.COLOR_BGR2GRAY)
         rays = values.reshape(36, 10, -1).mean(axis=1)
         sides = np.minimum(rays[:, :-4], rays[:, 4:])
-        dark = sides - rays[:, 2:-2] >= cfg.COARSE_RING_CONTRAST
+        dark = sides - rays[:, 2:-2] >= cfg.RING_LINE_CONTRAST
         # 连续的暗像素只计一次，避免把单个粗圆边缘当成多圈。
         lines = np.count_nonzero(dark[:, 1:] & ~dark[:, :-1], axis=1)
-        if np.mean(lines >= 3) >= cfg.COARSE_RING_COVERAGE:
+        if np.mean(lines >= 3) >= cfg.RING_LINE_COVERAGE:
             yield Target((x, y), "0")
+
+
+def coarse_rings(frame) -> Iterator[Target]:
+    """使用标清粗定位参数检测所有平面色环。
+
+    Args:
+        frame: 上摄像头的标清 BGR 图像。
+
+    Yields:
+        各环的全图圆心和颜色码。
+    """
+    return detect_rings(frame, cfg.JULY_COARSE, cfg.JULY_WINDOW)
 
 
 class CoarseTracker:
@@ -152,27 +167,37 @@ def july_align(link: Sender, cap: FrameSource, *, stack: bool, fine: bool, previ
     deadline = time.monotonic() + cfg.JULY_TIMEOUT
     start_index = 0
     for index, frame in enumerate(frames(cap), 1):
-        rings = ()
-        if not stack and not fine:
-            rings = tuple(coarse_rings(frame))
+        if stack:
+            candidates = circles(frame, radius, cfg.JULY_RING, window=window, hough=cfg.RING_HOUGH,
+                                 scale=cfg.RING_SCALE, require_color=True)
+        elif fine:
+            candidates = detect_rings(frame, radius, window)
+        else:
+            candidates = coarse_rings(frame)
+        rings = tuple(candidates)
+        target = None
+        if stack and not fine:
+            target = rings[0] if rings else None
+        elif rings:
             # 串口每次只能发送一个圆心。优先保持跟踪，切换目标时清空旧样本。
             anchor = previous or (window[0], window[1])
-            chosen = min(rings, key=lambda ring: dist(ring.center, anchor), default=None)
-            if chosen and previous and dist(chosen.center, previous) > cfg.JULY_COARSE[0]:
-                tracker = CoarseTracker(cfg.COARSE_STABLE[0])
-                start_index = index - 1
+            chosen = min(rings, key=lambda ring: dist(ring.center, anchor))
+            if previous is not None and dist(chosen.center, previous) >= (cfg.RING_MOVE if fine else radius[0]):
+                if fine:
+                    vote = ColorVote(cfg.RING_MOVE, required, required, cfg.FINE_CONFIDENCE)
+                else:
+                    tracker = CoarseTracker(cfg.COARSE_STABLE[int(stack)])
+                    start_index = index - 1
                 chosen = min(rings, key=lambda ring: dist(ring.center, window[:2]))
-            if chosen:
-                previous = chosen.center
-            targets = (chosen,) if chosen else ()
-        else:
-            targets = circles(frame, radius, cfg.JULY_RING, window=window,
-                              hough=cfg.RING_HOUGH, scale=cfg.RING_SCALE, require_color=True)
-        result = target = None
-        for target in targets:
+            previous = chosen.center
+            target = chosen
+        elif fine and previous is not None:
+            # 精定位需要连续帧确认，丢失后重新选择目标和投票。
+            previous = None
+            vote = ColorVote(cfg.RING_MOVE, required, required, cfg.FINE_CONFIDENCE)
+        result = None
+        if target is not None:
             result = vote.update(target) if fine else tracker.update(target, index - start_index)
-            if result or not fine:
-                break
         if preview:
             cx, cy, dx, up, down = window
             progress = (f"stable {vote.count}/{required}  votes {dict(vote.colors)}" if fine else

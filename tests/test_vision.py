@@ -9,7 +9,7 @@ from debug.preview import source
 from vision import boundary, config as cfg, july, qr, turntable
 from vision.detection import ColorVote, Stability, Target, circles
 from vision.hardware import Link, camera, packet, resolution
-from vision.rings import CoarseTracker, coarse_rings, july_align
+from vision.rings import CoarseTracker, coarse_rings, detect_rings, july_align
 
 
 def scene():
@@ -93,6 +93,40 @@ class DetectionTests(unittest.TestCase):
         with patch("vision.rings.coarse_rings", side_effect=samples), patch("vision.rings.time.sleep"):
             july_align(link, cap, stack=False, fine=False)
         link.send.assert_called_once_with("045002403")
+
+    def test_planar_ring_fine(self):
+        """验证高清精定位识别灰环和彩环，稳定后发送灰环坐标和颜色码 0。"""
+        frame = np.full((1080, 1920, 3), 210, np.uint8)
+        for radius in (109, 117, 126, 138, 149, 162):
+            cv2.circle(frame, (943, 548), radius, (55, 55, 55), 3, cv2.LINE_AA)
+        cv2.circle(frame, (1160, 725), 162, (0, 0, 210), 5, cv2.LINE_AA)
+        candidates = tuple(detect_rings(frame, cfg.JULY_FINE, cfg.JULY_FINE_WINDOW))
+        self.assertEqual(sorted(t.color for t in candidates), ["0", "1"])
+        gray = next(t for t in candidates if t.color == "0")
+        self.assertLessEqual(abs(gray.center[0] - 943), 3)
+        self.assertLessEqual(abs(gray.center[1] - 548), 3)
+        cap, link, preview = Mock(), Mock(), Mock()
+        cap.read.side_effect = [(True, frame)] * cfg.FINE_STABLE[0] + [(False, None)]
+        with patch("vision.rings.time.sleep"):
+            july_align(link, cap, stack=False, fine=True, preview=preview)
+        cap.set.assert_any_call(cv2.CAP_PROP_FRAME_WIDTH, cfg.HD[0])
+        link.send.assert_called_once_with(gray.payload())
+        self.assertEqual(preview.call_count, cfg.FINE_STABLE[0])
+        self.assertEqual(preview.call_args.kwargs["rings"], candidates)
+
+    def test_stack_fine_votes_across_frames(self):
+        """验证码垛精定位每帧只给被跟踪的物料投票，漏检后重新累计。"""
+        near = Target((315, 240), "3")
+        far = Target((380, 240), "3")
+        required = cfg.FINE_STABLE[1]
+        samples = [(far, near)] * (required - 1) + [()] + [(far, near)] * required
+        cap, link, preview = Mock(), Mock(), Mock()
+        cap.read.side_effect = [(True, None)] * len(samples) + [(False, None)]
+        with patch("vision.rings.circles", side_effect=samples), patch("vision.rings.time.sleep"):
+            july_align(link, cap, stack=True, fine=True, preview=preview)
+        self.assertEqual(preview.call_count, len(samples))
+        self.assertEqual(preview.call_args.kwargs["rings"], (far, near))
+        link.send.assert_called_once_with(near.payload())
 
     def test_movement(self):
         """验证位置跳变会重置稳定计数和颜色确认状态。"""
