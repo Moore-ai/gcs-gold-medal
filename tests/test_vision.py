@@ -31,7 +31,7 @@ class DetectionTests(unittest.TestCase):
         """验证裁剪区域内的圆心能正确映射回全图。"""
         frame = scene()
         for x, code in zip((180, 320, 460), "123"):
-            target = next(circles(frame, cfg.TURN_RADIUS, cfg.TURN,
+            target = next(circles(frame, cfg.TURN_RADIUS, cfg.COLORS[:3],
                                   roi=(x-60, 200, 120, 120)))
             self.assertEqual(target.color, code)
             self.assertLessEqual(abs(target.center[0]-x), 2)

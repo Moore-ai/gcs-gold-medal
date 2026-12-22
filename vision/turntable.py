@@ -22,7 +22,7 @@ def observe(link: Sender, cap: FrameSource, *, first: bool, preview=None) -> str
     vote = ColorVote(cfg.TURN_MOVE, cfg.TURN_FRAMES[0 if first else 1],
                      cfg.TURN_COLORS, cfg.TURN_CONFIDENCE)
     for frame in frames(cap):
-        target = next(circles(frame, cfg.TURN_RADIUS, cfg.TURN, roi=roi), None)
+        target = next(circles(frame, cfg.TURN_RADIUS, cfg.COLORS[:3], roi=roi), None)
         result = vote.update(target) if target else None
         if preview:
             preview(frame, f"stable {vote.count}/{vote.frames}  votes {dict(vote.colors)}",
@@ -57,7 +57,7 @@ def scan_color(cap: FrameSource, roi: ROI, preview=None) -> str:
 
 
 def region_color(frame, roi: ROI):
-    colors = masks(crop(frame, roi), cfg.SCAN, cfg.SCAN_MORPH)
+    colors = masks(crop(frame, roi), cfg.COLORS[:3], cfg.SCAN_MORPH)
     red, green, blue = counts = tuple(cv2.countNonZero(colors[k]) for k in "123")
     if red > max(green, blue):
         return "1", counts
@@ -140,7 +140,7 @@ def confirm_frames(link: Sender, cap: FrameSource, position: str, color: str, pr
     roi = cfg.GRIP_ROIS[cfg.GRIP_INDEX[int(position)-1]]
     stable = Stability(*cfg.GRIP_STABLE, reset=1)
     for frame in frames(cap):
-        target = next(circles(frame, cfg.TURN_RADIUS, cfg.PICK, roi=roi), None)
+        target = next(circles(frame, cfg.TURN_RADIUS, cfg.COLORS[:3], roi=roi), None)
         ready = target and target.color == color and stable.update(target.center)
         if preview:
             preview(frame, f"position {position}  want {color}  stable {stable.count}/{stable.frames}",

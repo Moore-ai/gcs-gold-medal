@@ -12,6 +12,7 @@ from debug.stack_hsv import LEFT, ROWS, WIDTH, Tuner, sample, save
 from vision import config as cfg
 from vision.detection import circles, masks
 from vision.rings import july_align
+from vision.turntable import region_color
 
 
 class StackTests(unittest.TestCase):
@@ -24,7 +25,7 @@ class StackTests(unittest.TestCase):
             with self.subTest(code=code):
                 frame = np.full((480, 640, 3), 210 if code == "6" else 0, np.uint8)
                 cv2.circle(frame, (320, 240), 30, bgr, -1, cv2.LINE_AA)
-                target = next(circles(frame, cfg.JULY_STACK, cfg.STACK,
+                target = next(circles(frame, cfg.JULY_STACK, cfg.COLORS,
                                       window=cfg.STACK_WINDOW, hough=cfg.RING_HOUGH,
                                       scale=cfg.RING_SCALE, require_color=True))
                 self.assertEqual(target.color, code)
@@ -50,7 +51,7 @@ class StackTests(unittest.TestCase):
         hsv[:, :10, 0] = 1
         frame = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
         self.assertIn(sample(frame, (10, 10), 9)[0], (179, 0, 1))
-        self.assertEqual(cv2.countNonZero(masks(frame, cfg.STACK)["1"]), 400)
+        self.assertEqual(cv2.countNonZero(masks(frame, cfg.COLORS)["1"]), 400)
 
     def test_edit_and_reload(self):
         """验证未检出圆时仍能取样、拖动、保存和恢复阈值。"""
@@ -68,28 +69,38 @@ class StackTests(unittest.TestCase):
             path = Path(directory)/"config.py"
             original = Path(cfg.__file__).read_bytes()
             path.write_bytes(original)
-            save(tuner.palette, path, cfg.STACK)
-            self.assertEqual(runpy.run_path(str(path))["STACK"], tuner.palette)
-            expected = original.replace(f"STACK_BLACK = {cfg.STACK.black}".encode(),
-                                        f"STACK_BLACK = {tuner.palette.black}".encode())
+            save(tuner.palette, path, cfg.COLORS)
+            self.assertEqual(runpy.run_path(str(path))["COLORS"], tuner.palette)
+            expected = original.replace(f"BLACK = {cfg.COLORS.black}".encode(),
+                                        f"BLACK = {tuner.palette.black}".encode())
             self.assertEqual(path.read_bytes(), expected)
         tuner.key(ord("r"))
-        self.assertEqual(tuner.palette, cfg.STACK)
+        self.assertEqual(tuner.palette, cfg.COLORS)
 
     def test_conflict(self):
         """验证外部手动修改的同色阈值不会被覆盖。"""
         with TemporaryDirectory() as directory:
             path = Path(directory)/"config.py"
-            source = "STACK_RED = ((150, 55, 55), (12, 255, 255))  # 手动修改\n"
+            source = "RED = ((150, 55, 55), (12, 255, 255))  # 手动修改\n"
             path.write_text(source, encoding="utf-8")
-            edited = cfg.STACK._replace(red=(((170, 40, 40), (8, 250, 250)),))
+            edited = cfg.COLORS._replace(red=((170, 40, 40), (8, 250, 250)))
             with self.assertRaises(ValueError):
-                save(edited, path, cfg.STACK)
+                save(edited, path, cfg.COLORS)
             self.assertEqual(path.read_text(encoding="utf-8"), source)
 
-    def test_palette_compatibility(self):
-        """验证原有三色调色板不会生成新增颜色的掩膜。"""
-        frame = np.zeros((20, 20, 3), np.uint8)
-        for palette in (cfg.JULY_RING, cfg.TURN, cfg.PICK, cfg.SCAN):
-            self.assertEqual(list(masks(frame, palette)), list("123"))
-        self.assertEqual(list(masks(frame, cfg.STACK)), list("123456"))
+    def test_shared_thresholds(self):
+        """验证调色保存后，三色与六色流程读取相同的红色阈值。"""
+        frame = np.full((20, 20, 3), (0, 0, 255), np.uint8)
+        edited = cfg.COLORS._replace(red=((160, 50, 50), (10, 255, 200)))
+        with TemporaryDirectory() as directory:
+            path = Path(directory)/"config.py"
+            path.write_bytes(Path(cfg.__file__).read_bytes())
+            save(edited, path, cfg.COLORS)
+            colors = runpy.run_path(str(path))["COLORS"]
+        self.assertEqual(colors, edited)
+        for palette, codes in ((colors[:3], "123"), (colors, "123456")):
+            result = masks(frame, palette)
+            self.assertEqual(list(result), list(codes))
+            self.assertEqual(cv2.countNonZero(result["1"]), 0)
+        with patch.object(cfg, "COLORS", colors):
+            self.assertEqual(region_color(frame, (0, 0, 20, 20))[1][0], 0)

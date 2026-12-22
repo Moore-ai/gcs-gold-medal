@@ -44,7 +44,7 @@ def sample(frame, center: tuple[int, int], radius: int) -> cfg.HSV:
 
 
 def save(palette: cfg.Palette, path: Path, previous: cfg.Palette) -> None:
-    """仅替换已调节的码垛常量值，保留其他配置和注释。
+    """仅替换已调节的共用颜色阈值，保留其他配置和注释。
 
     Args:
         palette: 当前六色参数。
@@ -62,12 +62,12 @@ def save(palette: cfg.Palette, path: Path, previous: cfg.Palette) -> None:
     for index, field in enumerate(cfg.Palette._fields):
         if palette[index] == previous[index]:
             continue
-        name = "STACK_" + field.upper()
+        name = field.upper()
         values = [node.value for node in tree.body if isinstance(node, ast.Assign)
                   and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
                   and node.targets[0].id == name]
-        old = previous.red[0] if index == 0 else previous[index]
-        new = palette.red[0] if index == 0 else palette[index]
+        old = previous[index]
+        new = palette[index]
         if len(values) != 1 or ast.literal_eval(values[0]) != old:
             raise ValueError(f"请检查 {name} 是否被其他编辑修改，重新启动调试工具")
         value = values[0]
@@ -110,7 +110,7 @@ class Tuner:
 
     def __init__(self) -> None:
         """载入上次保存的阈值，默认编辑浅蓝色。"""
-        self.palette = self.saved = cfg.STACK
+        self.palette = self.saved = cfg.COLORS
         self.code = "4"
         self.point: tuple[int, int] | None = None
         self.drag: tuple[int, int] | None = None
@@ -124,7 +124,7 @@ class Tuner:
         Returns:
             当前颜色的 HSV 上下限。
         """
-        return self.palette.red[0] if self.code == "1" else self.palette[int(self.code)-1]
+        return self.palette[int(self.code)-1]
 
     def mouse(self, event: int, x: int, y: int, flags: int, param) -> None:
         """点击画面取样，或在渐变条上下两侧分别拖动下限和上限。
@@ -153,7 +153,7 @@ class Tuner:
         lo, hi = pair.tolist()
         bounds = (tuple(lo), tuple(hi))
         field = cfg.Palette._fields[int(self.code)-1]
-        self.palette = self.palette._replace(**{field: (bounds,) if self.code == "1" else bounds})
+        self.palette = self.palette._replace(**{field: bounds})
         self.status = "Unsaved"
         if event == cv2.EVENT_LBUTTONUP:
             self.drag = None

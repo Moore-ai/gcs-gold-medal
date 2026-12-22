@@ -32,7 +32,7 @@ def detect_rings(frame, radius: Point, window: tuple[int, int, int, int, int]) -
                               cv2.INTER_LINEAR | cv2.WARP_FILL_OUTLIERS)
         band = polar[:, outer * 2 // 5:]
         # 以覆盖的角度判断颜色，避免局部彩色干扰。细环线不做腐蚀。
-        colors = masks(band, cfg.JULY_RING, morph=((0, 0),) * 3)
+        colors = masks(band, cfg.COLORS[:3], morph=((0, 0),) * 3)
         coverage = {code: np.mean(np.count_nonzero(mask, axis=1) >= 2)
                     for code, mask in colors.items()}
         color = max(coverage, key=coverage.__getitem__)
@@ -168,7 +168,7 @@ def july_align(link: Sender, cap: FrameSource, *, stack: bool, fine: bool, previ
     start_index = 0
     for index, frame in enumerate(frames(cap), 1):
         if stack:
-            candidates = circles(frame, radius, cfg.STACK, window=window, hough=cfg.RING_HOUGH,
+            candidates = circles(frame, radius, cfg.COLORS, window=window, hough=cfg.RING_HOUGH,
                                  scale=cfg.RING_SCALE, require_color=True)
         elif fine:
             candidates = detect_rings(frame, radius, window)

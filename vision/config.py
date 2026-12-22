@@ -29,26 +29,20 @@ QR_MATCHES = 3  # 确认任务码所需的相同解码次数
 # 颜色分割
 HSV = tuple[int, int, int]
 HSVRange = tuple[HSV, HSV]
-RED = ((0, 50, 50), (10, 255, 255))  # 红色低色相段
-RED_HIGH = ((160, 50, 50), (180, 255, 255))  # 红色高色相段
-RING_BLUE = ((90, 50, 90), (140, 255, 255))  # 色环蓝色
-JULY_GREEN = ((30, 40, 40), (89, 255, 255))  # 初赛版色环及抓取绿色
-SCAN_GREEN = ((35, 40, 40), (89, 255, 255))  # 初赛版转盘扫描绿色
-
-# 码垛单独标定，H 下限大于上限表示跨越 179/0。
-STACK_RED = ((160, 50, 50), (10, 255, 255))  # 红
-STACK_GREEN = ((36, 40, 50), (89, 255, 255))  # 绿
-STACK_BLUE = ((106, 50, 90), (140, 255, 255))  # 蓝
-STACK_LIGHT_BLUE = ((90, 40, 90), (105, 255, 255))  # 浅蓝
-STACK_YELLOW = ((20, 60, 60), (35, 255, 255))  # 黄
-STACK_BLACK = ((0, 0, 0), (179, 255, 49))  # 黑
+# 所有任务共用以下阈值，H 下限大于上限表示跨越 179/0。
+RED = ((160, 50, 50), (10, 255, 255))  # 红
+GREEN = ((36, 40, 50), (89, 255, 255))  # 绿
+BLUE = ((106, 50, 90), (140, 255, 255))  # 蓝
+LIGHT_BLUE = ((90, 40, 90), (105, 255, 255))  # 浅蓝
+YELLOW = ((15, 60, 60), (35, 255, 255))  # 黄
+BLACK = ((0, 0, 0), (179, 255, 49))  # 黑
 
 
 class Palette(NamedTuple):
-    """按颜色码组织 HSV 分割阈值，省略的颜色不参与识别。
+    """按颜色码组织所有任务共用的 HSV 分割阈值。
 
     Attributes:
-        red: 红色的多个上下限区间，用于覆盖色相两端。
+        red: 红色的 HSV 下限和上限。
         green: 绿色的 HSV 下限和上限。
         blue: 蓝色的 HSV 下限和上限。
         light_blue: 浅蓝色的 HSV 下限和上限。
@@ -56,32 +50,17 @@ class Palette(NamedTuple):
         black: 黑色的 HSV 下限和上限。
     """
 
-    red: tuple[HSVRange, ...]
+    red: HSVRange
     green: HSVRange
     blue: HSVRange
-    light_blue: HSVRange | None = None
-    yellow: HSVRange | None = None
-    black: HSVRange | None = None
+    light_blue: HSVRange
+    yellow: HSVRange
+    black: HSVRange
 
 
-STACK = Palette((STACK_RED,), STACK_GREEN, STACK_BLUE, STACK_LIGHT_BLUE, STACK_YELLOW, STACK_BLACK)
-JULY_RING = Palette((RED, RED_HIGH), JULY_GREEN, RING_BLUE)  # 初赛版色环
-# 首个和下一个物块的颜色阈值
-TURN = Palette(
-    (((0, 100, 100), (10, 255, 255)), ((160, 100, 100), (180, 255, 255))),  # 转盘红色
-    SCAN_GREEN,  # 转盘绿色
-    ((90, 60, 60), (140, 255, 255)),  # 转盘蓝色
-)
-PICK = Palette((RED, RED_HIGH), JULY_GREEN, ((90, 50, 50), (140, 255, 255)))  # 抓取确认
-# 转盘方向扫描的颜色阈值
-SCAN = Palette(
-    (RED, ((170, 50, 50), (180, 255, 255))),  # 左右区域红色
-    SCAN_GREEN,  # 左右区域绿色
-    ((90, 60, 60), (130, 255, 255)),  # 左右区域蓝色
-)
+COLORS = Palette(RED, GREEN, BLUE, LIGHT_BLUE, YELLOW, BLACK)
 KERNEL = 3  # 常规形态学方核边长
-MORPH = ((1, 2), (2, 6), (1, 3))  # 红绿蓝各自的（腐蚀次数，膨胀次数）
-STACK_MORPH = MORPH + ((1, 3), (1, 2), (1, 1))  # 追加浅蓝、黄、黑
+MORPH = ((1, 2), (2, 6), (1, 3), (1, 3), (1, 2), (1, 1))  # 按颜色码排列的腐蚀、膨胀次数
 SCAN_MORPH = ((1, 2), (2, 5), (1, 2))  # 左右区域腐蚀、膨胀次数
 
 

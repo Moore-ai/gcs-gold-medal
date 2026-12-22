@@ -48,7 +48,7 @@ def crop(frame, roi: ROI):
     return frame[y:y+h, x:x+w]
 
 
-def masks(image, palette: cfg.Palette, morph=cfg.STACK_MORPH, size=cfg.KERNEL):
+def masks(image, palette: tuple[cfg.HSVRange, ...], morph=cfg.MORPH, size=cfg.KERNEL):
     """按 HSV 区间分割各颜色，并依次腐蚀和膨胀。
 
     Args:
@@ -63,21 +63,15 @@ def masks(image, palette: cfg.Palette, morph=cfg.STACK_MORPH, size=cfg.KERNEL):
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     kernel = np.ones((size, size), np.uint8)
     result: dict[str, cv2.typing.MatLike] = {}
-    for index, bounds in enumerate(palette):
-        if bounds is None:
-            continue
-        ranges = palette.red if index == 0 else (bounds,)
+    for index, (lower, upper) in enumerate(palette):
         erode, dilate = morph[index]
-        mask = np.zeros(hsv.shape[:2], dtype=np.uint8)
-        for lower, upper in ranges:
-            # 保留旧调色板的多段红色，同时允许任意单段跨过色相零点。
-            if lower[0] > upper[0]:
-                high = cv2.inRange(hsv, lower, (179, *upper[1:]))
-                low = cv2.inRange(hsv, (0, *lower[1:]), upper)
-                part = cv2.bitwise_or(high, low)
-            else:
-                part = cv2.inRange(hsv, lower, upper)
-            mask = cv2.bitwise_or(mask, part)
+        # 色相跨零时合并两端，红色也只需维护一组上下限。
+        if lower[0] > upper[0]:
+            high = cv2.inRange(hsv, lower, (179, *upper[1:]))
+            low = cv2.inRange(hsv, (0, *lower[1:]), upper)
+            mask = cv2.bitwise_or(high, low)
+        else:
+            mask = cv2.inRange(hsv, lower, upper)
         mask = cv2.erode(mask, kernel, iterations=erode)
         result[str(index+1)] = cv2.dilate(mask, kernel, iterations=dilate)
     return result
@@ -132,9 +126,9 @@ def disk_color(colors, center: Point, radius: int) -> str | None:
     return color if areas[color] else None
 
 
-def circles(frame, radius: Point, palette: cfg.Palette, *, roi: ROI | None = None,
+def circles(frame, radius: Point, palette: tuple[cfg.HSVRange, ...], *, roi: ROI | None = None,
             window: tuple[int, int, int, int, int] | None = None,
-            hough: cfg.Hough = cfg.BLOCK_HOUGH, morph=cfg.STACK_MORPH,
+            hough: cfg.Hough = cfg.BLOCK_HOUGH, morph=cfg.MORPH,
             scale=1.0, require_color=False) -> Iterator[Target]:
     """检测圆形目标，根据圆内各颜色的覆盖面积判定主色。
 
