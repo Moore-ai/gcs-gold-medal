@@ -1,7 +1,7 @@
 """视觉算法与设备参数。
 
 尺寸、坐标和半径单位为像素，ROI 按左上角 x、y、宽、高填写。
-HSV 范围按下限、上限填写，颜色顺序固定为红、绿、蓝。修改后重启程序。
+HSV 范围按下限、上限填写，前三色固定为红、绿、蓝。修改后重启程序。
 """
 from typing import NamedTuple
 
@@ -27,27 +27,44 @@ HD = (1920, 1080)  # 高清采集宽、高
 QR_MATCHES = 3  # 确认任务码所需的相同解码次数
 
 # 颜色分割
+HSV = tuple[int, int, int]
+HSVRange = tuple[HSV, HSV]
 RED = ((0, 50, 50), (10, 255, 255))  # 红色低色相段
 RED_HIGH = ((160, 50, 50), (180, 255, 255))  # 红色高色相段
-RING_BLUE = ((90, 50, 90), (140, 255, 255))  # 色环及码垛蓝色
+RING_BLUE = ((90, 50, 90), (140, 255, 255))  # 色环蓝色
 JULY_GREEN = ((30, 40, 40), (89, 255, 255))  # 初赛版色环及抓取绿色
 SCAN_GREEN = ((35, 40, 40), (89, 255, 255))  # 初赛版转盘扫描绿色
 
+# 码垛单独标定，H 下限大于上限表示跨越 179/0。
+STACK_RED = ((160, 50, 50), (10, 255, 255))  # 红
+STACK_GREEN = ((36, 40, 50), (89, 255, 255))  # 绿
+STACK_BLUE = ((106, 50, 90), (140, 255, 255))  # 蓝
+STACK_LIGHT_BLUE = ((90, 40, 90), (105, 255, 255))  # 浅蓝
+STACK_YELLOW = ((20, 60, 60), (35, 255, 255))  # 黄
+STACK_BLACK = ((0, 0, 0), (179, 255, 49))  # 黑
+
 
 class Palette(NamedTuple):
-    """按红、绿、蓝组织 HSV 分割阈值。
+    """按颜色码组织 HSV 分割阈值，省略的颜色不参与识别。
 
     Attributes:
         red: 红色的多个上下限区间，用于覆盖色相两端。
         green: 绿色的 HSV 下限和上限。
         blue: 蓝色的 HSV 下限和上限。
+        light_blue: 浅蓝色的 HSV 下限和上限。
+        yellow: 黄色的 HSV 下限和上限。
+        black: 黑色的 HSV 下限和上限。
     """
 
-    red: tuple[tuple[tuple[int, ...], tuple[int, ...]], ...]  # 红色各段
-    green: tuple[tuple[int, ...], tuple[int, ...]]  # 绿色范围
-    blue: tuple[tuple[int, ...], tuple[int, ...]]  # 蓝色范围
+    red: tuple[HSVRange, ...]
+    green: HSVRange
+    blue: HSVRange
+    light_blue: HSVRange | None = None
+    yellow: HSVRange | None = None
+    black: HSVRange | None = None
 
 
+STACK = Palette((STACK_RED,), STACK_GREEN, STACK_BLUE, STACK_LIGHT_BLUE, STACK_YELLOW, STACK_BLACK)
 JULY_RING = Palette((RED, RED_HIGH), JULY_GREEN, RING_BLUE)  # 初赛版色环
 # 首个和下一个物块的颜色阈值
 TURN = Palette(
@@ -64,6 +81,7 @@ SCAN = Palette(
 )
 KERNEL = 3  # 常规形态学方核边长
 MORPH = ((1, 2), (2, 6), (1, 3))  # 红绿蓝各自的（腐蚀次数，膨胀次数）
+STACK_MORPH = MORPH + ((1, 3), (1, 2), (1, 1))  # 追加浅蓝、黄、黑
 SCAN_MORPH = ((1, 2), (2, 5), (1, 2))  # 左右区域腐蚀、膨胀次数
 
 
@@ -115,7 +133,7 @@ GRIP_INDEX = (1, 0, 0)  # 三个抓取位置对应的复核区域编号，默认
 GRIP_STABLE = (10, 20)  # 抓取确认（最大位移，稳定帧数）
 
 # 色环和码垛。窗口按中心 x、中心 y、左右半宽、向上距离、向下距离填写。
-RING_SCALE = 1.4  # 其余定标取色半径倍率
+RING_SCALE = 0.85  # 码垛只统计圆内像素，避免将外侧暗背景计为黑色
 RING_DELAY = 0.05  # 常规定标帧间隔（秒）
 JULY_WINDOW = (320, 240, 300, 100, 150)  # 初赛色环粗定标窗口
 JULY_FINE_WINDOW = (960, 540, 250, 250, 250)  # 初赛色环精定标窗口

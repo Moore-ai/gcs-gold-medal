@@ -18,7 +18,7 @@ class Target(NamedTuple):
 
     Attributes:
         center: 以图像左上角为原点的圆心坐标 (x, y)，单位为像素。
-        color: 颜色码，1、2、3 代表红、绿、蓝，无彩色同心环用 0。
+        color: 颜色码，1、2、3 代表红、绿、蓝，码垛另用 4、5、6 表示浅蓝、黄、黑，无彩色同心环用 0。
     """
 
     center: Point
@@ -48,13 +48,13 @@ def crop(frame, roi: ROI):
     return frame[y:y+h, x:x+w]
 
 
-def masks(image, palette: cfg.Palette, morph=cfg.MORPH, size=cfg.KERNEL):
-    """按 HSV 区间分割三种颜色，并依次腐蚀和膨胀。
+def masks(image, palette: cfg.Palette, morph=cfg.STACK_MORPH, size=cfg.KERNEL):
+    """按 HSV 区间分割各颜色，并依次腐蚀和膨胀。
 
     Args:
         image: 待分割的 BGR 图像。
         palette: 各颜色的 HSV 阈值。
-        morph: 按红、绿、蓝排列的腐蚀和膨胀次数对。
+        morph: 按颜色码排列的腐蚀和膨胀次数对。
         size: 方形形态学核的边长（像素）。
 
     Returns:
@@ -63,14 +63,23 @@ def masks(image, palette: cfg.Palette, morph=cfg.MORPH, size=cfg.KERNEL):
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     kernel = np.ones((size, size), np.uint8)
     result: dict[str, cv2.typing.MatLike] = {}
-    for code, ranges, (erode, dilate) in zip(
-        "123", (palette.red, (palette.green,), (palette.blue,)), morph
-    ):
+    for index, bounds in enumerate(palette):
+        if bounds is None:
+            continue
+        ranges = palette.red if index == 0 else (bounds,)
+        erode, dilate = morph[index]
         mask = np.zeros(hsv.shape[:2], dtype=np.uint8)
         for lower, upper in ranges:
-            mask = cv2.bitwise_or(mask, cv2.inRange(hsv, np.array(lower), np.array(upper)))
+            # 保留旧调色板的多段红色，同时允许任意单段跨过色相零点。
+            if lower[0] > upper[0]:
+                high = cv2.inRange(hsv, lower, (179, *upper[1:]))
+                low = cv2.inRange(hsv, (0, *lower[1:]), upper)
+                part = cv2.bitwise_or(high, low)
+            else:
+                part = cv2.inRange(hsv, lower, upper)
+            mask = cv2.bitwise_or(mask, part)
         mask = cv2.erode(mask, kernel, iterations=erode)
-        result[code] = cv2.dilate(mask, kernel, iterations=dilate)
+        result[str(index+1)] = cv2.dilate(mask, kernel, iterations=dilate)
     return result
 
 
@@ -105,9 +114,27 @@ def circle_candidates(gray, radius: Point, hough: cfg.Hough,
         yield x, y, r
 
 
+def disk_color(colors, center: Point, radius: int) -> str | None:
+    """比较圆内各色覆盖面积，供识别和调试共用。
+
+    Args:
+        colors: 按颜色码排列的二值掩膜。
+        center: 取色圆心。
+        radius: 取色半径。
+
+    Returns:
+        面积最大者的颜色码，无匹配时返回 None。
+    """
+    disk = np.zeros_like(next(iter(colors.values())))
+    cv2.circle(disk, center, radius, (255,), -1)
+    areas = {k: cv2.countNonZero(cv2.bitwise_and(v, disk)) for k, v in colors.items()}
+    color = max(areas, key=areas.__getitem__)
+    return color if areas[color] else None
+
+
 def circles(frame, radius: Point, palette: cfg.Palette, *, roi: ROI | None = None,
             window: tuple[int, int, int, int, int] | None = None,
-            hough: cfg.Hough = cfg.BLOCK_HOUGH, morph=cfg.MORPH,
+            hough: cfg.Hough = cfg.BLOCK_HOUGH, morph=cfg.STACK_MORPH,
             scale=1.0, require_color=False) -> Iterator[Target]:
     """检测圆形目标，根据圆内各颜色的覆盖面积判定主色。
 
@@ -131,12 +158,11 @@ def circles(frame, radius: Point, palette: cfg.Palette, *, roi: ROI | None = Non
     for x, y, r in circle_candidates(gray, radius, hough, window):
         if colors is None:
             colors = masks(image, palette, morph)
-        disk = np.zeros_like(gray)
-        cv2.circle(disk, (x, y), int(scale*r), (255,), -1)
-        areas = {k: cv2.countNonZero(cv2.bitwise_and(v, disk)) for k, v in colors.items()}
-        color = max(areas, key=areas.__getitem__)
-        if require_color and not areas[color]:
-            continue
+        color = disk_color(colors, (x, y), int(scale*r))
+        if color is None:
+            if require_color:
+                continue
+            color = "1"
         center = (x+roi[0], y+roi[1]) if roi else (x, y)
         yield Target(center, color)
 

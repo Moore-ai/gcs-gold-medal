@@ -83,7 +83,7 @@ class CoarseTracker:
         self.required = required
         self.counts: Counter[str] = Counter()
         self.points: dict[str, deque[Point]] = {
-            k: deque(maxlen=cfg.AVERAGE_WINDOW) for k in "1230"
+            k: deque(maxlen=cfg.AVERAGE_WINDOW) for k in "1234560"
         }
         self.history: deque[Point] = deque(maxlen=cfg.POSITION_WINDOW)
         self.confirmed: Target | None = None
@@ -168,7 +168,7 @@ def july_align(link: Sender, cap: FrameSource, *, stack: bool, fine: bool, previ
     start_index = 0
     for index, frame in enumerate(frames(cap), 1):
         if stack:
-            candidates = circles(frame, radius, cfg.JULY_RING, window=window, hough=cfg.RING_HOUGH,
+            candidates = circles(frame, radius, cfg.STACK, window=window, hough=cfg.RING_HOUGH,
                                  scale=cfg.RING_SCALE, require_color=True)
         elif fine:
             candidates = detect_rings(frame, radius, window)

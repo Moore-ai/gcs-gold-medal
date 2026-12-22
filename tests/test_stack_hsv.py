@@ -1,0 +1,95 @@
+"""离线检验码垛六色分割、调色界面和串口载荷。"""
+from pathlib import Path
+import runpy
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+import cv2
+import numpy as np
+
+from debug.stack_hsv import LEFT, ROWS, WIDTH, Tuner, sample, save
+from vision import config as cfg
+from vision.detection import circles, masks
+from vision.rings import july_align
+
+
+class StackTests(unittest.TestCase):
+    """验证调试和实际码垛使用同一组颜色码。"""
+
+    def test_six_colors(self):
+        """验证暗背景不会盖过物料颜色，黑色目标在亮背景上亦能识别。"""
+        for code, bgr in zip("123456", [(0, 0, 255), (0, 255, 0), (255, 0, 0),
+                                        (255, 200, 0), (0, 255, 255), (10, 10, 10)]):
+            with self.subTest(code=code):
+                frame = np.full((480, 640, 3), 210 if code == "6" else 0, np.uint8)
+                cv2.circle(frame, (320, 240), 30, bgr, -1, cv2.LINE_AA)
+                target = next(circles(frame, cfg.JULY_STACK, cfg.STACK,
+                                      window=cfg.STACK_WINDOW, hough=cfg.RING_HOUGH,
+                                      scale=cfg.RING_SCALE, require_color=True))
+                self.assertEqual(target.color, code)
+                self.assertLessEqual(abs(target.center[0]-320), 2)
+                self.assertLessEqual(abs(target.center[1]-240), 2)
+
+    def test_alignment(self):
+        """验证新增颜色能通过粗、精定位投票，坐标和颜色码正确。"""
+        for fine in (False, True):
+            for code, bgr in zip("456", [(255, 200, 0), (0, 255, 255), (0, 0, 0)]):
+                frame = np.full((90, 90, 3), bgr, np.uint8)
+                cap, link = Mock(), Mock()
+                cap.read.side_effect = [(True, frame)]*15 + [(False, None)]
+                with patch(
+                    "vision.detection.circle_candidates", return_value=[(43, 48, 30)]
+                ), patch("vision.rings.time.sleep"):
+                    july_align(link, cap, stack=True, fine=fine)
+                link.send.assert_called_once_with("00430048"+code)
+
+    def test_red_wrap(self):
+        """验证跨零色相的统计和分割不会丢失任一侧的红色。"""
+        hsv = np.full((20, 20, 3), (179, 255, 255), np.uint8)
+        hsv[:, :10, 0] = 1
+        frame = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+        self.assertIn(sample(frame, (10, 10), 9)[0], (179, 0, 1))
+        self.assertEqual(cv2.countNonZero(masks(frame, cfg.STACK)["1"]), 400)
+
+    def test_edit_and_reload(self):
+        """验证未检出圆时仍能取样、拖动、保存和恢复阈值。"""
+        tuner = Tuner()
+        frame = np.full((480, 640, 3), 55, np.uint8)
+        tuner.render(frame)
+        tuner.mouse(cv2.EVENT_LBUTTONDOWN, 150, 80, 0, None)
+        self.assertEqual(tuner.point, (150, 80))
+        tuner.key(ord("6"))
+        tuner.mouse(cv2.EVENT_LBUTTONDOWN, LEFT+WIDTH, ROWS[2]+10, 0, None)
+        tuner.mouse(cv2.EVENT_LBUTTONUP, LEFT+180, ROWS[2]+10, 0, None)
+        self.assertEqual(tuner.bounds()[1][2], 60)
+        self.assertEqual(tuner.render(frame)[100, 720, 0], 255)
+        with TemporaryDirectory() as directory:
+            path = Path(directory)/"config.py"
+            original = Path(cfg.__file__).read_bytes()
+            path.write_bytes(original)
+            save(tuner.palette, path, cfg.STACK)
+            self.assertEqual(runpy.run_path(str(path))["STACK"], tuner.palette)
+            expected = original.replace(f"STACK_BLACK = {cfg.STACK.black}".encode(),
+                                        f"STACK_BLACK = {tuner.palette.black}".encode())
+            self.assertEqual(path.read_bytes(), expected)
+        tuner.key(ord("r"))
+        self.assertEqual(tuner.palette, cfg.STACK)
+
+    def test_conflict(self):
+        """验证外部手动修改的同色阈值不会被覆盖。"""
+        with TemporaryDirectory() as directory:
+            path = Path(directory)/"config.py"
+            source = "STACK_RED = ((150, 55, 55), (12, 255, 255))  # 手动修改\n"
+            path.write_text(source, encoding="utf-8")
+            edited = cfg.STACK._replace(red=(((170, 40, 40), (8, 250, 250)),))
+            with self.assertRaises(ValueError):
+                save(edited, path, cfg.STACK)
+            self.assertEqual(path.read_text(encoding="utf-8"), source)
+
+    def test_palette_compatibility(self):
+        """验证原有三色调色板不会生成新增颜色的掩膜。"""
+        frame = np.zeros((20, 20, 3), np.uint8)
+        for palette in (cfg.JULY_RING, cfg.TURN, cfg.PICK, cfg.SCAN):
+            self.assertEqual(list(masks(frame, palette)), list("123"))
+        self.assertEqual(list(masks(frame, cfg.STACK)), list("123456"))

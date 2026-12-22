@@ -85,7 +85,8 @@ class Preview:
         detail = ""
         if radius:
             detail = f"radius {radius[0]}-{radius[1]}   no target"
-            colors = {"0": (255, 255, 0), "1": (0, 0, 255), "2": (0, 255, 0), "3": (255, 0, 0)}
+            colors = {"0": (255, 255, 0), "1": (0, 0, 255), "2": (0, 255, 0), "3": (255, 0, 0),
+                      "4": (255, 210, 70), "5": (0, 255, 255), "6": (145, 145, 145)}
             for ring in rings:
                 x, y = ring.center
                 color = colors[ring.color]
