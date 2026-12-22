@@ -135,6 +135,29 @@ class ProtocolTests(unittest.TestCase):
         link.send.assert_called_once_with("132+3120")
         capture.return_value.release.assert_called_once()
 
+    def test_long_qr_preview(self):
+        """验证四组二维码可完整预览，且不会被当成两圈任务发送。"""
+        text = "123+231+312+123"
+        code = cv2.QRCodeEncoder.create().encode(text)
+        image = cv2.resize(np.pad(code, 5, constant_values=255), None,
+                           fx=5, fy=5, interpolation=cv2.INTER_NEAREST)
+        image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+        read = qr.decoder()
+        self.assertEqual(read(image), text)
+        cap = Mock()
+        cap.read.side_effect = [(True, image)] * cfg.QR_MATCHES
+        preview = Mock()
+        self.assertEqual(qr.scan_frames(cap, read, preview=preview), text)
+        self.assertIn(text, preview.call_args.args[1])
+
+        with patch("vision.hardware.cv2.VideoCapture") as capture:
+            capture.return_value.read.side_effect = (
+                [(True, image)] * cfg.QR_MATCHES + [(False, None)]
+            )
+            link = Mock(spec=Link)
+            self.assertIsNone(qr.scan(link))
+            link.send.assert_not_called()
+
     @patch.dict("sys.modules", {"pyzbar.pyzbar": None})
     def test_july_without_zbar(self):
         """验证无法加载 ZBar 时仍能通过 OpenCV 解码。"""

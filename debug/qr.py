@@ -19,7 +19,9 @@ def main() -> None:
             cap: 摄像头或静态图片来源。
             _args: 传入的命令行参数，本任务无专用参数。
         """
-        qr.scan_frames(view, cap, read, preview=view)
+        text = qr.scan_frames(cap, read, preview=view)
+        if text:
+            view.send(text)
 
     run("qr", process, qr=True)
 
