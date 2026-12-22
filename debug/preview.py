@@ -52,6 +52,7 @@ class Preview:
         target: Target | None = None,
         radius: tuple[int, int] | None = None,
         confirmed: Target | None = None,
+        rings: tuple[Target, ...] = (),
         lines: MatLike | tuple[()] = (),
         regions: tuple[ROI, ...] = (),
     ) -> None:
@@ -64,6 +65,7 @@ class Preview:
             target: 当前帧检测到的目标，圆心使用全图坐标。
             radius: 当前霍夫圆检测半径的下限和上限，单位为像素。
             confirmed: 已确认的目标，圆心使用全图坐标。
+            rings: 当前帧检测到的所有粗定位色环。
             lines: 霍夫线段，端点坐标相对于 roi 的左上角。
             regions: 需要额外标出的检测区域。
 
@@ -83,10 +85,18 @@ class Preview:
         detail = ""
         if radius:
             detail = f"radius {radius[0]}-{radius[1]}   no target"
+            colors = {"0": (255, 255, 0), "1": (0, 0, 255), "2": (0, 255, 0), "3": (255, 0, 0)}
+            for ring in rings:
+                x, y = ring.center
+                color = colors[ring.color]
+                cv2.drawMarker(image, ring.center, color, cv2.MARKER_CROSS, 16, 2)
+                cv2.putText(image, f"({x},{y})", (max(0, min(x-40, w-90)), max(16, y-14)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1, cv2.LINE_AA)
             if target:
-                color = {"1": (0, 0, 255), "2": (0, 255, 0), "3": (255, 0, 0)}[target.color]
-                cv2.drawMarker(image, target.center, color, cv2.MARKER_CROSS, 24, 3)
+                cv2.drawMarker(image, target.center, colors[target.color], cv2.MARKER_CROSS, 24, 3)
                 detail = f"center {target.center}  color {target.color}  radius range {radius}"
+                if rings:
+                    detail = f"rings {len(rings)}  {detail}"
             if confirmed:
                 cv2.circle(image, confirmed.center, 8, (255, 255, 255), 2)
                 detail += f"  lock {confirmed.payload()}"

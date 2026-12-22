@@ -8,7 +8,7 @@ from .preview import Preview, run
 
 
 def process(view: Preview, cap: FrameSource, _args: Namespace) -> None:
-    """显示色环粗定位的检测窗口、圆心和颜色统计。
+    """显示色环粗定位的全部圆心和当前跟踪目标。
 
     Args:
         view: 绘制画面并记录识别输出的窗口。

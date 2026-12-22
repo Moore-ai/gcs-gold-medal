@@ -1,11 +1,50 @@
 """色环、码垛的粗定标和精定标。"""
 from collections import Counter, deque
+from collections.abc import Iterator
 from math import dist
 import time
 
+import cv2
+import numpy as np
+
 from . import config as cfg
-from .detection import ColorVote, Point, Target, circles
+from .detection import ColorVote, Point, Target, circle_candidates, circles, masks
 from .hardware import FAILED, FrameSource, Sender, frames, resolution
+
+
+def coarse_rings(frame) -> Iterator[Target]:
+    """逐个检测窗口中的彩色环和无彩色同心环。
+
+    Args:
+        frame: 上摄像头的标清 BGR 图像。
+
+    Yields:
+        各环的圆心和颜色码，未检出颜色的同心环使用 0。
+    """
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    outer = cfg.JULY_COARSE[1]
+    for x, y, _ in circle_candidates(gray, cfg.JULY_COARSE, cfg.RING_HOUGH, cfg.JULY_WINDOW):
+        # 每隔 1 度沿半径取样，跳过中心数字，预留圆心偏差和亮度比较所需的边界。
+        polar = cv2.warpPolar(frame, (outer + 6, 360), (x, y), outer + 6,
+                              cv2.INTER_LINEAR | cv2.WARP_FILL_OUTLIERS)
+        band = polar[:, outer * 2 // 5:]
+        # 以覆盖的角度判断颜色，避免局部彩色干扰。细环线不做腐蚀。
+        colors = masks(band, cfg.JULY_RING, morph=((0, 0),) * 3)
+        coverage = {code: np.mean(np.count_nonzero(mask, axis=1) >= 2)
+                    for code, mask in colors.items()}
+        color = max(coverage, key=coverage.__getitem__)
+        if coverage[color] >= cfg.COARSE_COLOR_COVERAGE:
+            yield Target((x, y), color)
+            continue
+        # 相邻十条射线取均值，抑制暗部噪点，同时保留径向细线。
+        values = cv2.cvtColor(band, cv2.COLOR_BGR2GRAY)
+        rays = values.reshape(36, 10, -1).mean(axis=1)
+        sides = np.minimum(rays[:, :-4], rays[:, 4:])
+        dark = sides - rays[:, 2:-2] >= cfg.COARSE_RING_CONTRAST
+        # 连续的暗像素只计一次，避免把单个粗圆边缘当成多圈。
+        lines = np.count_nonzero(dark[:, 1:] & ~dark[:, :-1], axis=1)
+        if np.mean(lines >= 3) >= cfg.COARSE_RING_COVERAGE:
+            yield Target((x, y), "0")
 
 
 class CoarseTracker:
@@ -29,7 +68,7 @@ class CoarseTracker:
         self.required = required
         self.counts: Counter[str] = Counter()
         self.points: dict[str, deque[Point]] = {
-            k: deque(maxlen=cfg.AVERAGE_WINDOW) for k in "123"
+            k: deque(maxlen=cfg.AVERAGE_WINDOW) for k in "1230"
         }
         self.history: deque[Point] = deque(maxlen=cfg.POSITION_WINDOW)
         self.confirmed: Target | None = None
@@ -61,7 +100,7 @@ class CoarseTracker:
         """
         self.counts[target.color] += 1
         self.points[target.color].append(target.center)
-        for code in "123":
+        for code in self.points:
             if (self.counts[code] >= cfg.COARSE_COLORS
                     and len(self.points[code]) >= cfg.MIN_SAMPLES
                     and self.counts[code]/frame_index >= cfg.COARSE_CONFIDENCE):
@@ -85,7 +124,7 @@ class CoarseTracker:
         """
         if not self.counts:
             return FAILED
-        code = self.confirmed.color if self.confirmed else max("123", key=self.counts.__getitem__)
+        code = self.confirmed.color if self.confirmed else max(self.points, key=self.counts.__getitem__)
         return self.average(code).payload()
 
 
@@ -97,6 +136,7 @@ def july_align(link: Sender, cap: FrameSource, *, stack: bool, fine: bool, previ
         cap: 由控制器管理的上摄像头。
         stack: 为 True 时定位码垛，为 False 时定位色环。
         fine: 为 True 时执行精定标，为 False 时执行粗定标。
+        preview: 可选的调试画面回调。
     """
     resolution(cap, cfg.HD if fine and not stack else cfg.SD)
     if stack:
@@ -108,13 +148,29 @@ def july_align(link: Sender, cap: FrameSource, *, stack: bool, fine: bool, previ
     required = cfg.FINE_STABLE[int(stack)]
     vote = ColorVote(cfg.RING_MOVE, required, required, cfg.FINE_CONFIDENCE)
     tracker = CoarseTracker(cfg.COARSE_STABLE[int(stack)])
+    previous: Point | None = None
     deadline = time.monotonic() + cfg.JULY_TIMEOUT
+    start_index = 0
     for index, frame in enumerate(frames(cap), 1):
-        targets = circles(frame, radius, cfg.JULY_RING, window=window,
-                          hough=cfg.RING_HOUGH, scale=cfg.RING_SCALE, require_color=True)
+        rings = ()
+        if not stack and not fine:
+            rings = tuple(coarse_rings(frame))
+            # 串口每次只能发送一个圆心。优先保持跟踪，切换目标时清空旧样本。
+            anchor = previous or (window[0], window[1])
+            chosen = min(rings, key=lambda ring: dist(ring.center, anchor), default=None)
+            if chosen and previous and dist(chosen.center, previous) > cfg.JULY_COARSE[0]:
+                tracker = CoarseTracker(cfg.COARSE_STABLE[0])
+                start_index = index - 1
+                chosen = min(rings, key=lambda ring: dist(ring.center, window[:2]))
+            if chosen:
+                previous = chosen.center
+            targets = (chosen,) if chosen else ()
+        else:
+            targets = circles(frame, radius, cfg.JULY_RING, window=window,
+                              hough=cfg.RING_HOUGH, scale=cfg.RING_SCALE, require_color=True)
         result = target = None
         for target in targets:
-            result = vote.update(target) if fine else tracker.update(target, index)
+            result = vote.update(target) if fine else tracker.update(target, index - start_index)
             if result or not fine:
                 break
         if preview:
@@ -123,7 +179,7 @@ def july_align(link: Sender, cap: FrameSource, *, stack: bool, fine: bool, previ
                         f"stable {tracker.stable}/{tracker.required}  hits {dict(tracker.counts)}")
             preview(frame, f"{progress}  {deadline-time.monotonic():.1f}s",
                     roi=(cx-dx, cy-up, dx*2, up+down), target=target, radius=radius,
-                    confirmed=result if fine else tracker.confirmed)
+                    confirmed=result if fine else tracker.confirmed, rings=rings)
         if result:
             link.send(result.payload())
             return

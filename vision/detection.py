@@ -18,17 +18,17 @@ class Target(NamedTuple):
 
     Attributes:
         center: 以图像左上角为原点的圆心坐标 (x, y)，单位为像素。
-        color: 颜色编码，字符串 1、2、3 分别代表红、绿、蓝。
+        color: 颜色码，1、2、3 代表红、绿、蓝，粗定位的无彩色同心环用 0。
     """
 
     center: Point
     color: str
 
     def payload(self) -> str:
-        """将目标位置和颜色编码为串口载荷。
+        """将目标位置和末位编号编码为串口载荷。
 
         Returns:
-            依次拼接的横坐标、纵坐标和颜色码，两个坐标分别在左侧补零至四位。
+            依次拼接的横坐标、纵坐标和末位编号，两个坐标分别在左侧补零至四位。
         """
         x, y = self.center
         return f"{x:04}{y:04}{self.color}"
@@ -74,6 +74,37 @@ def masks(image, palette: cfg.Palette, morph=cfg.MORPH, size=cfg.KERNEL):
     return result
 
 
+def circle_candidates(gray, radius: Point, hough: cfg.Hough,
+                      window: tuple[int, int, int, int, int] | None) -> Iterator[tuple[int, int, int]]:
+    """按半径及圆心窗口筛选霍夫圆。
+
+    Args:
+        gray: 单通道灰度图。
+        radius: 最小和最大半径（像素）。
+        hough: 高斯滤波与霍夫圆检测参数。
+        window: 圆心窗口的中心横纵坐标、半宽、上距和下距，None 表示不限。
+
+    Yields:
+        灰度图内的圆心横纵坐标和半径。
+    """
+    blur = cv2.GaussianBlur(gray, (hough.blur, hough.blur), hough.sigma)
+    found = cv2.HoughCircles(
+        blur, cv2.HOUGH_GRADIENT, hough.dp, hough.distance,
+        param1=hough.edge, param2=hough.votes, minRadius=radius[0], maxRadius=radius[1],
+    )
+    if found is None:
+        return
+    for circle in np.rint(found[0]):
+        x, y, r = map(int, circle)
+        if window:
+            cx, cy, half_width, up, down = window
+            if abs(x-cx) > half_width or not cy-up <= y <= cy+down:
+                continue
+        x = min(max(x, 0), gray.shape[1]-1)
+        y = min(max(y, 0), gray.shape[0]-1)
+        yield x, y, r
+
+
 def circles(frame, radius: Point, palette: cfg.Palette, *, roi: ROI | None = None,
             window: tuple[int, int, int, int, int] | None = None,
             hough: cfg.Hough = cfg.BLOCK_HOUGH, morph=cfg.MORPH,
@@ -96,22 +127,10 @@ def circles(frame, radius: Point, palette: cfg.Palette, *, roi: ROI | None = Non
     """
     image = crop(frame, roi) if roi else frame
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    blur = cv2.GaussianBlur(gray, (hough.blur, hough.blur), hough.sigma)
-    found = cv2.HoughCircles(
-        blur, cv2.HOUGH_GRADIENT, hough.dp, hough.distance,
-        param1=hough.edge, param2=hough.votes, minRadius=radius[0], maxRadius=radius[1],
-    )
-    if found is None:
-        return
-    colors = masks(image, palette, morph)
-    for circle in np.rint(found[0]):
-        x, y, r = map(int, circle)
-        if window:
-            cx, cy, half_width, up, down = window
-            if abs(x-cx) > half_width or not cy-up <= y <= cy+down:
-                continue
-        x = min(max(x, 0), gray.shape[1]-1)
-        y = min(max(y, 0), gray.shape[0]-1)
+    colors = None
+    for x, y, r in circle_candidates(gray, radius, hough, window):
+        if colors is None:
+            colors = masks(image, palette, morph)
         disk = np.zeros_like(gray)
         cv2.circle(disk, (x, y), int(scale*r), (255,), -1)
         areas = {k: cv2.countNonZero(cv2.bitwise_and(v, disk)) for k, v in colors.items()}

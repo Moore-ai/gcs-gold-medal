@@ -9,7 +9,7 @@ from debug.preview import source
 from vision import boundary, config as cfg, july, qr, turntable
 from vision.detection import ColorVote, Stability, Target, circles
 from vision.hardware import Link, camera, packet, resolution
-from vision.rings import CoarseTracker
+from vision.rings import CoarseTracker, coarse_rings, july_align
 
 
 def scene():
@@ -36,6 +36,63 @@ class DetectionTests(unittest.TestCase):
             self.assertEqual(target.color, code)
             self.assertLessEqual(abs(target.center[0]-x), 2)
             self.assertLessEqual(abs(target.center[1]-260), 2)
+
+    def test_planar_ring(self):
+        """验证同时检出多个无彩色环，串口只发送距中心最近的目标。"""
+        frame = np.full((480, 640, 3), 210, np.uint8)
+        for center in ((401, 26), (339, 152), (276, 280)):
+            for i, radius in enumerate((24, 27, 30, 35, 40, 45)):
+                # 模拟交替的虚实环线。
+                for angle in range(0, 360, 12):
+                    end = angle + (6 if i % 2 else 12)
+                    cv2.ellipse(frame, center, (radius, radius), 0, angle, end,
+                                (65, 65, 65), 1, cv2.LINE_AA)
+        cv2.line(frame, (0, 360), (510, 0), (10, 10, 10), 55)
+        frame = cv2.GaussianBlur(frame, (7, 7), 0.8)
+        targets = tuple(coarse_rings(frame))
+        self.assertEqual(len(targets), 3)
+        self.assertTrue(all(t.color == "0" for t in targets))
+        target = min(targets, key=lambda t: np.linalg.norm(np.subtract(t.center, (320, 240))))
+        self.assertLessEqual(abs(target.center[0] - 276), 2)
+        self.assertLessEqual(abs(target.center[1] - 280), 2)
+        cap, link, preview = Mock(), Mock(), Mock()
+        cap.read.side_effect = [(True, frame)] * 9 + [(False, None)]
+        with patch("vision.rings.time.sleep"):
+            july_align(link, cap, stack=False, fine=False, preview=preview)
+        self.assertEqual(preview.call_args.kwargs["rings"], targets)
+        x, y = target.center
+        link.send.assert_called_once_with(f"{x:04}{y:04}0")
+
+    def test_reject_single_circle(self):
+        """验证灰色单圈被过滤，画面上方的同心环可以检出。"""
+        frame = np.full((480, 640, 3), 210, np.uint8)
+        cv2.circle(frame, (276, 280), 40, (0, 0, 0), 3, cv2.LINE_AA)
+        for radius in (24, 27, 30, 35, 40, 45):
+            cv2.circle(frame, (339, 152), radius, (0, 0, 0), 1, cv2.LINE_AA)
+        ring, = coarse_rings(frame)
+        self.assertLessEqual(abs(ring.center[0] - 339), 2)
+        self.assertLessEqual(abs(ring.center[1] - 152), 2)
+
+    def test_all_ring_colors(self):
+        """验证全画面同时检测红绿蓝环，颜色与摆放顺序无关。"""
+        frame = np.full((480, 640, 3), 210, np.uint8)
+        for x, color in zip((70, 320, 560), ((255, 0, 0), (0, 0, 255), (0, 255, 0))):
+            cv2.circle(frame, (x, 100), 40, color, 2, cv2.LINE_AA)
+        rings = sorted(coarse_rings(frame))
+        self.assertEqual([ring.color for ring in rings], ["3", "1", "2"])
+        for ring, x in zip(rings, (70, 320, 560)):
+            self.assertLessEqual(abs(ring.center[0] - x), 2)
+            self.assertLessEqual(abs(ring.center[1] - 100), 2)
+
+    def test_switch_ring(self):
+        """验证同色环切换时旧坐标不参与新目标的平均。"""
+        cap, link = Mock(), Mock()
+        first, second = Target((150, 240), "3"), Target((450, 240), "3")
+        samples = [(first,)] * 6 + [(second,)] * 9
+        cap.read.side_effect = [(True, None)] * len(samples) + [(False, None)]
+        with patch("vision.rings.coarse_rings", side_effect=samples), patch("vision.rings.time.sleep"):
+            july_align(link, cap, stack=False, fine=False)
+        link.send.assert_called_once_with("045002403")
 
     def test_movement(self):
         """验证位置跳变会重置稳定计数和颜色确认状态。"""
