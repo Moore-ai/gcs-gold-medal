@@ -8,7 +8,7 @@ from typing import NamedTuple
 import serial
 
 # 设备与时序
-PORT = "/dev/ttyUSB0"  # STM32 串口设备
+PORT = "/dev/ttyACM0"  # STM32 串口设备
 BAUD = 9600  # 串口波特率，需与下位机一致
 DATA_BITS = serial.EIGHTBITS  # 串口数据位数
 STOP_BITS = serial.STOPBITS_ONE  # 串口停止位数
