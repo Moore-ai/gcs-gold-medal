@@ -96,14 +96,19 @@ class Link:
         )
 
     def send(self, data: str) -> None:
-        """封装并发送一帧数据，同时打印发送内容。
+        """发送串口帧，并按包头、四位、四位、一位、包尾打印。
 
         Args:
             data: 待发送的 ASCII 载荷。
         """
         message = packet(data)
         self.port.write(message)
-        print("发送", message)
+        # 将补齐载荷的 NUL 字节显示为可见的转义文本。
+        fields = (
+            message[start:end].decode("ascii").replace("\0", r"\x00")
+            for start, end in ((1, 5), (5, 9), (9, 10))
+        )
+        print("发送 " + "，".join((f"0x{message[0]:02X}", *fields, f"0x{message[-1]:02X}")))
 
     def read(self) -> str:
         """读取一行串口数据。

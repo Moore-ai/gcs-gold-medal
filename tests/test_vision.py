@@ -239,6 +239,19 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(packet("132+3120"), b"\xff132+3120\x00\xfe")
         self.assertEqual(packet("0123456789"), b"\xff012345678\xfe")
 
+    def test_send_log(self):
+        """验证串口按原协议写入，日志分段并显示补零字节。"""
+        cases = (
+            ("036302982", b"\xff036302982\xfe", "发送 0xFF，0363，0298，2，0xFE"),
+            ("132+3120", b"\xff132+3120\x00\xfe", r"发送 0xFF，132+，3120，\x00，0xFE"),
+        )
+        for payload, frame, log in cases:
+            with self.subTest(payload=payload):
+                with patch("vision.hardware.serial.Serial") as serial_port, patch("builtins.print") as output:
+                    Link().send(payload)
+                serial_port.return_value.write.assert_called_once_with(frame)
+                output.assert_called_once_with(log)
+
     @patch("vision.hardware.cv2.VideoCapture")
     def test_scan(self, capture):
         """验证重复扫码后的载荷和摄像头释放。
