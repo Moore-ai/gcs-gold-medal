@@ -18,7 +18,7 @@ class Target(NamedTuple):
 
     Attributes:
         center: 以图像左上角为原点的圆心坐标 (x, y)，单位为像素。
-        color: 颜色码，1、2、3 代表红、绿、蓝，码垛另用 4、5、6 表示浅蓝、黄、黑，无彩色同心环用 0。
+        color: 颜色码，1 至 6 依次代表红、黄、蓝、绿、黑、浅蓝，无彩色同心环用 0。
         digit: 色环中心数字，未识别或非色环任务时为 None，不参与串口编码。
     """
 
@@ -55,8 +55,8 @@ def masks(image, palette: tuple[cfg.HSVRange, ...], morph=cfg.MORPH, size=cfg.KE
 
     Args:
         image: 待分割的 BGR 图像。
-        palette: 各颜色的 HSV 阈值。
-        morph: 按颜色码排列的腐蚀和膨胀次数对。
+        palette: 按配置顺序提供的前三色或全部六色 HSV 阈值。
+        morph: 按阈值顺序排列的腐蚀和膨胀次数对。
         size: 方形形态学核的边长（像素）。
 
     Returns:
@@ -75,7 +75,7 @@ def masks(image, palette: tuple[cfg.HSVRange, ...], morph=cfg.MORPH, size=cfg.KE
         else:
             mask = cv2.inRange(hsv, np.array(lower), np.array(upper))
         mask = cv2.erode(mask, kernel, iterations=erode)
-        result[str(index+1)] = cv2.dilate(mask, kernel, iterations=dilate)
+        result[cfg.COLOR_CODES[index]] = cv2.dilate(mask, kernel, iterations=dilate)
     return result
 
 
@@ -114,7 +114,7 @@ def disk_color(colors, center: Point, radius: int) -> str | None:
     """比较圆内各色覆盖面积，供识别和调试共用。
 
     Args:
-        colors: 按颜色码排列的二值掩膜。
+        colors: 按阈值顺序排列的二值掩膜。
         center: 取色圆心。
         radius: 取色半径。
 

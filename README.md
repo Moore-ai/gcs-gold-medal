@@ -41,8 +41,8 @@ python main.py
 | 转盘首块 | `python -m debug.first` | `TURN_ROI`、`TURN_RADIUS`、`TURN_FRAMES` |
 | 下一块 | `python -m debug.next_block` | `NEXT_ROI`、`TURN_COLORS`、`TURN_CONFIDENCE` |
 | 左右取色 | `python -m debug.sides` | `LEFT_ROI`、`RIGHT_ROI`、`SCAN`、`SCAN_MORPH` |
-| 换色及抓取规划 | `python -m debug.plan --first 1 --order 132` | `TURN_RETRY`、`SCAN_DELAY`、`SCAN_ATTEMPTS` |
-| 抓取复核 | `python -m debug.grip --position 1 --color 2` | `GRIP_ROIS`、`GRIP_INDEX`、`PICK`、`GRIP_STABLE` |
+| 换色及抓取规划 | `python -m debug.plan --first 1 --order 134` | `TURN_RETRY`、`SCAN_DELAY`、`SCAN_ATTEMPTS` |
+| 抓取复核 | `python -m debug.grip --position 1 --color 4` | `GRIP_ROIS`、`GRIP_INDEX`、`PICK`、`GRIP_STABLE` |
 | 色环粗定位 | `python -m debug.ring_coarse` | `JULY_WINDOW`、`JULY_COARSE` |
 | 色环精定位 | `python -m debug.ring_fine` | `JULY_FINE_WINDOW`、`JULY_FINE` |
 | 码垛粗定位 | `python -m debug.stack_coarse` | `STACK_WINDOW`、`JULY_STACK` |
@@ -51,7 +51,7 @@ python main.py
 
 所有入口共用 [vision/config.py](vision/config.py)。修改后重启对应命令即可。直线调试直接运行测角，主程序的 `LINE_ENABLED` 开关仍独立生效。按 **q** 或 **Esc** 退出。窗口显示当前检测状态，黄色框标出检测区域，彩色十字标出候选圆心，白圈表示已确认的位置。完成一轮后自动重新检测，`last output` 保留上轮结果，终端也会打印输出。
 
-颜色码 1、2、3 分别代表红、绿、蓝。`--first` 提供之前的首块颜色，规划会等到下一块颜色不同再依次扫描左右区域。`--order` 省略时取 `DEFAULT_TASK` 前三位。只调左右阈值时用 `sides` 同帧查看两侧红绿蓝像素数。`--position` 是抓取方案中的位置码，`--color` 是期望物块颜色。
+颜色码 1 至 6 依次代表红、黄、蓝、绿、黑、浅蓝。转盘和抓取使用红、绿、蓝，对应 1、4、3。`--first` 提供之前的首块颜色，规划会等到下一块颜色不同再依次扫描左右区域。`--order` 省略时取 `DEFAULT_TASK` 前三位。只调左右阈值时用 `sides` 同帧查看两侧红绿蓝像素数。`--position` 是抓取方案中的位置码，`--color` 是期望物块颜色。
 
 每条命令都可追加 `--image 路径` 反复检测同一张照片，例如 `python -m debug.ring_fine --image ring.png`。图片按原始像素处理，建议色环精定位和直线使用 HD 图片，其他上摄像头任务使用 SD 图片。静态图可以验证位置和颜色，不能验证真实运动中的稳定性。
 

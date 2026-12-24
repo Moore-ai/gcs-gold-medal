@@ -1,7 +1,7 @@
 """抓取复核调试。"""
 from argparse import ArgumentParser, Namespace
 
-from vision import turntable
+from vision import config as cfg, turntable
 from vision.hardware import FrameSource
 
 from .preview import Preview, run
@@ -14,7 +14,7 @@ def options(parser: ArgumentParser) -> None:
         parser: 本任务的命令行参数解析器。
     """
     parser.add_argument("--position", choices=list("123"), required=True, help="抓取方案位置码")
-    parser.add_argument("--color", choices=list("123"), required=True, help="期望颜色")
+    parser.add_argument("--color", choices=list(cfg.RGB_CODES), required=True, help="期望颜色")
 
 
 def process(view: Preview, cap: FrameSource, args: Namespace) -> None:

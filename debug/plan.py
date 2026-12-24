@@ -13,7 +13,7 @@ def options(parser: ArgumentParser) -> None:
     Args:
         parser: 本任务的命令行参数解析器。
     """
-    parser.add_argument("--first", choices=list("123"), required=True, help="之前观察到的首块颜色")
+    parser.add_argument("--first", choices=list(cfg.RGB_CODES), required=True, help="之前观察到的首块颜色")
     parser.add_argument("--order", default=cfg.DEFAULT_TASK[:3], help="本圈抓取颜色顺序")
 
 

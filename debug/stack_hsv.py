@@ -14,7 +14,7 @@ from vision.hardware import FrameSource
 from .preview import Preview, StopPreview, run
 
 TITLE = "Stack HSV"
-NAMES = dict(zip("123456", ("Red", "Green", "Blue", "Light blue", "Yellow", "Black")))
+NAMES = dict(zip("123456", ("Red", "Yellow", "Blue", "Green", "Black", "Light blue")))
 LIMITS = (179, 255, 255)
 LEFT, WIDTH = 132, 765
 ROWS = (513, 570, 627)
@@ -111,7 +111,7 @@ class Tuner:
     def __init__(self) -> None:
         """载入上次保存的阈值，默认编辑浅蓝色。"""
         self.palette = self.saved = cfg.COLORS
-        self.code = "4"
+        self.code = "6"
         self.point: tuple[int, int] | None = None
         self.drag: tuple[int, int] | None = None
         self.paused = False
@@ -124,7 +124,7 @@ class Tuner:
         Returns:
             当前颜色的 HSV 上下限。
         """
-        return self.palette[int(self.code)-1]
+        return self.palette[cfg.COLOR_CODES.index(self.code)]
 
     def mouse(self, event: int, x: int, y: int, flags: int, param) -> None:
         """点击画面取样，或在渐变条上下两侧分别拖动下限和上限。
@@ -152,7 +152,7 @@ class Tuner:
         pair[side, i] = value
         lo, hi = pair.tolist()
         bounds = (tuple(lo), tuple(hi))
-        field = cfg.Palette._fields[int(self.code)-1]
+        field = cfg.Palette._fields[cfg.COLOR_CODES.index(self.code)]
         self.palette = self.palette._replace(**{field: bounds})
         self.status = "Unsaved"
         if event == cv2.EVENT_LBUTTONUP:
@@ -176,7 +176,7 @@ class Tuner:
         elif key == ord("a"):
             self.point = None
         elif key == ord("r"):
-            index = int(self.code)-1
+            index = cfg.COLOR_CODES.index(self.code)
             self.palette = self.palette._replace(**{cfg.Palette._fields[index]: self.saved[index]})
             self.status = "Unsaved" if self.palette != self.saved else "Ready"
         elif key == ord("s"):

@@ -39,7 +39,7 @@ BLACK = ((0, 0, 0), (179, 255, 49))  # 黑
 
 
 class Palette(NamedTuple):
-    """按颜色码组织所有任务共用的 HSV 分割阈值。
+    """按检测顺序组织所有任务共用的 HSV 分割阈值。
 
     Attributes:
         red: 红色的 HSV 下限和上限。
@@ -59,8 +59,11 @@ class Palette(NamedTuple):
 
 
 COLORS = Palette(RED, GREEN, BLUE, LIGHT_BLUE, YELLOW, BLACK)
+# 阈值和形态学参数保留检测顺序，串口编号按物料表转换。
+COLOR_CODES = "143625"  # 红、绿、蓝、浅蓝、黄、黑
+RGB_CODES = COLOR_CODES[:3]
 KERNEL = 3  # 常规形态学方核边长
-MORPH = ((1, 2), (2, 6), (1, 3), (1, 3), (1, 2), (1, 1))  # 按颜色码排列的腐蚀、膨胀次数
+MORPH = ((1, 2), (2, 6), (1, 3), (1, 3), (1, 2), (1, 1))  # 按阈值顺序排列的腐蚀、膨胀次数
 SCAN_MORPH = ((1, 2), (2, 5), (1, 2))  # 左右区域腐蚀、膨胀次数
 
 
@@ -88,7 +91,7 @@ BLOCK_HOUGH = Hough(9, 2, 1, 20, 25, 25)  # 转盘物块检测
 RING_HOUGH = Hough(3, 0, 1, 30, 50, 30)  # 色环和码垛检测
 
 # 七月初赛版转盘
-DEFAULT_TASK = "132+312"  # 尚未扫码时使用的任务码
+DEFAULT_TASK = "134+314"  # 尚未扫码时使用的任务码
 TURN_ROI = (120, 80, 400, 217)  # 首个物块定心区域
 NEXT_ROI = (220, 80, 200, 200)  # 下一个物块检测区域
 TURN_RADIUS = (32, 36)  # 初赛版物块半径上下限

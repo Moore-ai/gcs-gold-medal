@@ -31,7 +31,7 @@ class DetectionTests(unittest.TestCase):
     def test_circle_global_coordinates(self):
         """验证裁剪区域内的圆心能正确映射回全图。"""
         frame = scene()
-        for x, code in zip((180, 320, 460), "123"):
+        for x, code in zip((180, 320, 460), "143"):
             # 合成圆半径固定为 45，坐标映射测试使用与之匹配的范围。
             target = next(circles(frame, (35, 45), cfg.COLORS[:3],
                                   roi=(x-60, 200, 120, 120)))
@@ -84,7 +84,7 @@ class DetectionTests(unittest.TestCase):
         for x, color in zip((70, 320, 560), ((255, 0, 0), (0, 0, 255), (0, 255, 0))):
             cv2.circle(frame, (x, 100), 40, color, 2, cv2.LINE_AA)
         rings = sorted(coarse_rings(frame))
-        self.assertEqual([ring.color for ring in rings], ["3", "1", "2"])
+        self.assertEqual([ring.color for ring in rings], ["3", "1", "4"])
         for ring, x in zip(rings, (70, 320, 560)):
             self.assertLessEqual(abs(ring.center[0] - x), 2)
             self.assertLessEqual(abs(ring.center[1] - 100), 2)
@@ -302,9 +302,9 @@ class ProtocolTests(unittest.TestCase):
 
     def test_rotation(self):
         """验证两种转向下的抓取位置及同色扫描失败情况。"""
-        self.assertEqual(turntable.positions("1", "1", "2", "123"), "312")
-        self.assertEqual(turntable.positions("2", "1", "2", "123"), "333")
-        self.assertIsNone(turntable.positions("1", "1", "1", "123"))
+        self.assertEqual(turntable.positions("1", "1", "4", "143"), "312")
+        self.assertEqual(turntable.positions("4", "1", "4", "143"), "333")
+        self.assertIsNone(turntable.positions("1", "1", "1", "143"))
 
     @patch("vision.july.july_align")
     @patch("vision.july.turntable.confirm")
@@ -323,7 +323,7 @@ class ProtocolTests(unittest.TestCase):
         controller.dispatch("5")
         confirm.assert_called_with(link, "2", "3")
         controller.dispatch("c")
-        confirm.assert_called_with(link, "1", "2")
+        confirm.assert_called_with(link, "1", "4")
         controller.dispatch("0")
         align.assert_called_once_with(link, upper.return_value, stack=True, fine=True)
         link.port = Mock(in_waiting=1)

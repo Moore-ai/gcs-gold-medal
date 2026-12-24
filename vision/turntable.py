@@ -57,13 +57,23 @@ def scan_color(cap: FrameSource, roi: ROI, preview=None) -> str:
 
 
 def region_color(frame, roi: ROI):
+    """统计转盘区域内的红、绿、蓝像素并返回物料编号。
+
+    Args:
+        frame: 原始 BGR 图像。
+        roi: 扫描区域的左上角坐标及宽高（像素）。
+
+    Returns:
+        颜色码和按红、绿、蓝排列的像素数，票数并列时沿用蓝色。
+    """
     colors = masks(crop(frame, roi), cfg.COLORS[:3], cfg.SCAN_MORPH)
-    red, green, blue = counts = tuple(cv2.countNonZero(colors[k]) for k in "123")
+    red, green, blue = counts = tuple(cv2.countNonZero(colors[k]) for k in cfg.RGB_CODES)
+    red_code, green_code, blue_code = cfg.RGB_CODES
     if red > max(green, blue):
-        return "1", counts
+        return red_code, counts
     if green > max(red, blue):
-        return "2", counts
-    return "3", counts
+        return green_code, counts
+    return blue_code, counts
 
 
 def positions(first: str, left: str, right: str, order: str) -> str | None:
@@ -73,13 +83,13 @@ def positions(first: str, left: str, right: str, order: str) -> str | None:
         first: 首个物块的颜色码。
         left: 左侧扫描区域的颜色码。
         right: 右侧扫描区域的颜色码。
-        order: 本圈三个目标的颜色顺序，应为 123 的排列。
+        order: 本圈三个目标的颜色顺序，应为 143 的排列。
 
     Returns:
         按抓取顺序排列的三位位置编码，无法确定布局或顺序无效时返回 None。
     """
-    remaining = set("123") - {left, right}
-    if len(remaining) != 1 or set(order) != set("123"):
+    remaining = set(cfg.RGB_CODES) - {left, right}
+    if len(remaining) != 1 or set(order) != set(cfg.RGB_CODES):
         return None
     bottom = remaining.pop()
     layouts = [bottom+right+left, right+left+bottom, left+bottom+right]

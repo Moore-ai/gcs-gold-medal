@@ -20,10 +20,10 @@ class StackTests(unittest.TestCase):
 
     def test_six_colors(self):
         """验证暗背景不会盖过物料颜色，黑色目标在亮背景上亦能识别。"""
-        for code, bgr in zip("123456", [(0, 0, 255), (0, 255, 0), (255, 0, 0),
+        for code, bgr in zip("143625", [(0, 0, 255), (0, 255, 0), (255, 0, 0),
                                         (255, 200, 0), (0, 255, 255), (10, 10, 10)]):
             with self.subTest(code=code):
-                frame = np.full((480, 640, 3), 210 if code == "6" else 0, np.uint8)
+                frame = np.full((480, 640, 3), 210 if code == "5" else 0, np.uint8)
                 cv2.circle(frame, (320, 240), 30, bgr, -1, cv2.LINE_AA)
                 target = next(circles(frame, cfg.JULY_STACK, cfg.COLORS,
                                       window=cfg.STACK_WINDOW, hough=cfg.RING_HOUGH,
@@ -32,10 +32,16 @@ class StackTests(unittest.TestCase):
                 self.assertLessEqual(abs(target.center[0]-320), 2)
                 self.assertLessEqual(abs(target.center[1]-240), 2)
 
+    def test_green_scan(self):
+        """验证转盘扫描以编号 4 上报绿色，统计顺序仍为红、绿、蓝。"""
+        frame = np.full((20, 20, 3), (0, 255, 0), np.uint8)
+        self.assertEqual(region_color(frame, (0, 0, 20, 20)), ("4", (0, 400, 0)))
+
     def test_alignment(self):
-        """验证新增颜色能通过粗、精定位投票，坐标和颜色码正确。"""
+        """验证六色均能通过粗、精定位投票，坐标和颜色码正确。"""
         for fine in (False, True):
-            for code, bgr in zip("456", [(255, 200, 0), (0, 255, 255), (0, 0, 0)]):
+            for code, bgr in zip("123456", [(0, 0, 255), (0, 255, 255), (255, 0, 0),
+                                            (0, 255, 0), (0, 0, 0), (255, 200, 0)]):
                 frame = np.full((90, 90, 3), bgr, np.uint8)
                 cap, link = Mock(), Mock()
                 cap.read.side_effect = [(True, frame)]*15 + [(False, None)]
@@ -60,7 +66,8 @@ class StackTests(unittest.TestCase):
         tuner.render(frame)
         tuner.mouse(cv2.EVENT_LBUTTONDOWN, 150, 80, 0, None)
         self.assertEqual(tuner.point, (150, 80))
-        tuner.key(ord("6"))
+        self.assertEqual(tuner.bounds(), cfg.LIGHT_BLUE)
+        tuner.key(ord("5"))
         tuner.mouse(cv2.EVENT_LBUTTONDOWN, LEFT+WIDTH, ROWS[2]+10, 0, None)
         tuner.mouse(cv2.EVENT_LBUTTONUP, LEFT+180, ROWS[2]+10, 0, None)
         self.assertEqual(tuner.bounds()[1][2], 60)
@@ -98,7 +105,7 @@ class StackTests(unittest.TestCase):
             save(edited, path, cfg.COLORS)
             colors = runpy.run_path(str(path))["COLORS"]
         self.assertEqual(colors, edited)
-        for palette, codes in ((colors[:3], "123"), (colors, "123456")):
+        for palette, codes in ((colors[:3], "143"), (colors, "143625")):
             result = masks(frame, palette)
             self.assertEqual(list(result), list(codes))
             self.assertEqual(cv2.countNonZero(result["1"]), 0)
