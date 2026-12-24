@@ -9,6 +9,7 @@ import numpy as np
 
 from . import config as cfg
 from .detection import ColorVote, Point, Target, circle_candidates, circles, masks
+from .digits import ring_digit
 from .hardware import FAILED, FrameSource, Sender, frames, resolution
 
 
@@ -21,7 +22,7 @@ def detect_rings(frame, radius: Point, window: tuple[int, int, int, int, int]) -
         window: 圆心筛选窗口，依次为中心横纵坐标、半宽、上距和下距。
 
     Yields:
-        各环的圆心和颜色码，未检出颜色的同心环使用 0。
+        各环的圆心、颜色码和可选的环心数字，未检出颜色的同心环使用 0。
     """
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     outer = radius[1]
@@ -37,7 +38,7 @@ def detect_rings(frame, radius: Point, window: tuple[int, int, int, int, int]) -
                     for code, mask in colors.items()}
         color = max(coverage, key=coverage.__getitem__)
         if coverage[color] >= cfg.RING_COLOR_COVERAGE:
-            yield Target((x, y), color)
+            yield Target((x, y), color, ring_digit(gray, (x, y), outer))
             continue
         # 相邻十条射线取均值，抑制暗部噪点，同时保留径向细线。
         values = cv2.cvtColor(band, cv2.COLOR_BGR2GRAY)
@@ -47,7 +48,7 @@ def detect_rings(frame, radius: Point, window: tuple[int, int, int, int, int]) -
         # 连续的暗像素只计一次，避免把单个粗圆边缘当成多圈。
         lines = np.count_nonzero(dark[:, 1:] & ~dark[:, :-1], axis=1)
         if np.mean(lines >= 3) >= cfg.RING_LINE_COVERAGE:
-            yield Target((x, y), "0")
+            yield Target((x, y), "0", ring_digit(gray, (x, y), outer))
 
 
 def coarse_rings(frame) -> Iterator[Target]:
@@ -57,7 +58,7 @@ def coarse_rings(frame) -> Iterator[Target]:
         frame: 上摄像头的标清 BGR 图像。
 
     Yields:
-        各环的全图圆心和颜色码。
+        各环的全图圆心、颜色码和可选的环心数字。
     """
     return detect_rings(frame, cfg.JULY_COARSE, cfg.JULY_WINDOW)
 
@@ -204,7 +205,7 @@ def july_align(link: Sender, cap: FrameSource, *, stack: bool, fine: bool, previ
                         f"stable {tracker.stable}/{tracker.required}  hits {dict(tracker.counts)}")
             preview(frame, f"{progress}  {deadline-time.monotonic():.1f}s",
                     roi=(cx-dx, cy-up, dx*2, up+down), target=target, radius=radius,
-                    confirmed=result if fine else tracker.confirmed, rings=rings)
+                    confirmed=result if fine else tracker.confirmed, rings=rings, show_digits=not stack)
         if result:
             link.send(result.payload())
             return

@@ -53,6 +53,7 @@ class Preview:
         radius: tuple[int, int] | None = None,
         confirmed: Target | None = None,
         rings: tuple[Target, ...] = (),
+        show_digits: bool = False,
         lines: MatLike | tuple[()] = (),
         regions: tuple[ROI, ...] = (),
     ) -> None:
@@ -65,7 +66,8 @@ class Preview:
             target: 当前帧检测到的目标，圆心使用全图坐标。
             radius: 当前霍夫圆检测半径的下限和上限，单位为像素。
             confirmed: 已确认的目标，圆心使用全图坐标。
-            rings: 当前帧检测到的所有粗定位色环。
+            rings: 当前帧检测到的所有圆形目标。
+            show_digits: 在色环外标注环心数字，避免遮挡笔画。
             lines: 霍夫线段，端点坐标相对于 roi 的左上角。
             regions: 需要额外标出的检测区域。
 
@@ -90,16 +92,28 @@ class Preview:
             for ring in rings:
                 x, y = ring.center
                 color = colors[ring.color]
+                if show_digits:
+                    label = f"ID {ring.digit or '?'}  ({x},{y})"
+                    pos = (max(0, min(x-60, w-135)), max(18, y-radius[1]-8))
+                    cv2.putText(image, label, pos, cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3, cv2.LINE_AA)
+                    cv2.putText(image, label, pos, cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv2.LINE_AA)
+                    continue
                 cv2.drawMarker(image, ring.center, color, cv2.MARKER_CROSS, 16, 2)
                 cv2.putText(image, f"({x},{y})", (max(0, min(x-40, w-90)), max(16, y-14)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1, cv2.LINE_AA)
             if target:
-                cv2.drawMarker(image, target.center, colors[target.color], cv2.MARKER_CROSS, 24, 3)
-                detail = f"center {target.center}  color {target.color}  radius range {radius}"
+                detail = f"center {target.center}  color {target.color}"
+                if show_digits:
+                    cv2.circle(image, target.center, radius[1]+3, colors[target.color], 2)
+                    detail += f"  digit {target.digit or '?'}"
+                else:
+                    cv2.drawMarker(image, target.center, colors[target.color], cv2.MARKER_CROSS, 24, 3)
+                    detail += f"  radius range {radius}"
                 if rings:
                     detail = f"rings {len(rings)}  {detail}"
             if confirmed:
-                cv2.circle(image, confirmed.center, 8, (255, 255, 255), 2)
+                if not show_digits:
+                    cv2.circle(image, confirmed.center, 8, (255, 255, 255), 2)
                 detail += f"  lock {confirmed.payload()}"
         if w > 1100:
             image = cv2.resize(image, (1100, round(h*1100/w)), interpolation=cv2.INTER_AREA)

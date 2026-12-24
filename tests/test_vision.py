@@ -8,6 +8,7 @@ import numpy as np
 from debug.preview import source
 from vision import boundary, config as cfg, july, qr, turntable
 from vision.detection import ColorVote, Stability, Target, circles
+from vision.digits import ring_digit
 from vision.hardware import Link, camera, packet, resolution
 from vision.rings import CoarseTracker, coarse_rings, detect_rings, july_align
 
@@ -31,12 +32,14 @@ class DetectionTests(unittest.TestCase):
         """验证裁剪区域内的圆心能正确映射回全图。"""
         frame = scene()
         for x, code in zip((180, 320, 460), "123"):
-            target = next(circles(frame, cfg.TURN_RADIUS, cfg.COLORS[:3],
+            # 合成圆半径固定为 45，坐标映射测试使用与之匹配的范围。
+            target = next(circles(frame, (35, 45), cfg.COLORS[:3],
                                   roi=(x-60, 200, 120, 120)))
             self.assertEqual(target.color, code)
             self.assertLessEqual(abs(target.center[0]-x), 2)
             self.assertLessEqual(abs(target.center[1]-260), 2)
 
+    @patch.object(cfg, "JULY_WINDOW", (320, 240, 320, 240, 240))
     def test_planar_ring(self):
         """验证同时检出多个无彩色环，串口只发送距中心最近的目标。"""
         frame = np.full((480, 640, 3), 210, np.uint8)
@@ -52,6 +55,7 @@ class DetectionTests(unittest.TestCase):
         targets = tuple(coarse_rings(frame))
         self.assertEqual(len(targets), 3)
         self.assertTrue(all(t.color == "0" for t in targets))
+        self.assertTrue(all(t.digit is None for t in targets))
         target = min(targets, key=lambda t: np.linalg.norm(np.subtract(t.center, (320, 240))))
         self.assertLessEqual(abs(target.center[0] - 276), 2)
         self.assertLessEqual(abs(target.center[1] - 280), 2)
@@ -73,6 +77,7 @@ class DetectionTests(unittest.TestCase):
         self.assertLessEqual(abs(ring.center[0] - 339), 2)
         self.assertLessEqual(abs(ring.center[1] - 152), 2)
 
+    @patch.object(cfg, "JULY_WINDOW", (320, 240, 320, 240, 240))
     def test_all_ring_colors(self):
         """验证全画面同时检测红绿蓝环，颜色与摆放顺序无关。"""
         frame = np.full((480, 640, 3), 210, np.uint8)
@@ -83,6 +88,28 @@ class DetectionTests(unittest.TestCase):
         for ring, x in zip(rings, (70, 320, 560)):
             self.assertLessEqual(abs(ring.center[0] - x), 2)
             self.assertLessEqual(abs(ring.center[1] - 100), 2)
+
+    def test_ring_digits(self):
+        """验证彩环数字与颜色、位置独立，串口末位保留颜色码。"""
+        frame = np.full((480, 640, 3), 215, np.uint8)
+        for x, digit in zip((160, 320, 480), "312"):
+            cv2.circle(frame, (x, 240), 42, (0, 0, 220), 3, cv2.LINE_AA)
+            cv2.putText(frame, digit, (x-15, 256), cv2.FONT_HERSHEY_SIMPLEX,
+                        1.5, (45, 45, 45), 3, cv2.LINE_AA)
+        rings = sorted(coarse_rings(frame))
+        self.assertEqual([t.digit for t in rings], list("312"))
+        for ring in rings:
+            x, y = ring.center
+            self.assertEqual(ring.payload(), f"{x:04}{y:04}1")
+
+    def test_digit_rotation_and_contrast(self):
+        """验证轻微旋转的数字可以识别，弱对比笔画和越界区域返回未知。"""
+        gray = np.full((120, 120), 210, np.uint8)
+        cv2.putText(gray, "3", (45, 76), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (40,), 3, cv2.LINE_AA)
+        rotated = cv2.warpAffine(gray, cv2.getRotationMatrix2D((60, 60), 10, 1), (120, 120))
+        self.assertEqual(ring_digit(rotated, (62, 59), 44), "3")
+        self.assertIsNone(ring_digit(gray // 10, (60, 60), 44))
+        self.assertIsNone(ring_digit(gray, (5, 60), 44))
 
     def test_switch_ring(self):
         """验证同色环切换时旧坐标不参与新目标的平均。"""
@@ -100,9 +127,12 @@ class DetectionTests(unittest.TestCase):
         for radius in (109, 117, 126, 138, 149, 162):
             cv2.circle(frame, (943, 548), radius, (55, 55, 55), 3, cv2.LINE_AA)
         cv2.circle(frame, (1160, 725), 162, (0, 0, 210), 5, cv2.LINE_AA)
+        cv2.putText(frame, "2", (883, 611), cv2.FONT_HERSHEY_SIMPLEX,
+                    6, (40, 40, 40), 12, cv2.LINE_AA)
         candidates = tuple(detect_rings(frame, cfg.JULY_FINE, cfg.JULY_FINE_WINDOW))
         self.assertEqual(sorted(t.color for t in candidates), ["0", "1"])
         gray = next(t for t in candidates if t.color == "0")
+        self.assertEqual(gray.digit, "2")
         self.assertLessEqual(abs(gray.center[0] - 943), 3)
         self.assertLessEqual(abs(gray.center[1] - 548), 3)
         cap, link, preview = Mock(), Mock(), Mock()
