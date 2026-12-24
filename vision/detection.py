@@ -19,10 +19,12 @@ class Target(NamedTuple):
     Attributes:
         center: 以图像左上角为原点的圆心坐标 (x, y)，单位为像素。
         color: 颜色码，1、2、3 代表红、绿、蓝，码垛另用 4、5、6 表示浅蓝、黄、黑，无彩色同心环用 0。
+        digit: 色环中心数字，未识别或非色环任务时为 None，不参与串口编码。
     """
 
     center: Point
     color: str
+    digit: str | None = None
 
     def payload(self) -> str:
         """将目标位置和末位编号编码为串口载荷。
@@ -67,11 +69,11 @@ def masks(image, palette: tuple[cfg.HSVRange, ...], morph=cfg.MORPH, size=cfg.KE
         erode, dilate = morph[index]
         # 色相跨零时合并两端，红色也只需维护一组上下限。
         if lower[0] > upper[0]:
-            high = cv2.inRange(hsv, lower, (179, *upper[1:]))
-            low = cv2.inRange(hsv, (0, *lower[1:]), upper)
+            high = cv2.inRange(hsv, np.array(lower), np.array((179, *upper[1:])))
+            low = cv2.inRange(hsv, np.array((0, *lower[1:])), np.array(upper))
             mask = cv2.bitwise_or(high, low)
         else:
-            mask = cv2.inRange(hsv, lower, upper)
+            mask = cv2.inRange(hsv, np.array(lower), np.array(upper))
         mask = cv2.erode(mask, kernel, iterations=erode)
         result[str(index+1)] = cv2.dilate(mask, kernel, iterations=dilate)
     return result
